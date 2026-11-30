@@ -31,8 +31,9 @@ Turn a session transcript (often several megabytes of JSON lines) into the handf
 
 ## Design decisions
 
-- **Use what Claude Code already wrote.** The `ai-title`, `system/away_summary`, `last-prompt` and `cost-state` records already summarise the session, so the dashboard makes no model calls of its own.
+- **Use what Claude Code already wrote.** The `custom-title`, `ai-title`, `system/away_summary`, `last-prompt` and `cost-state` records already summarise the session, so the dashboard makes no model calls of its own.
 - **Every record is optional, because the transcript format is not a published interface.** A record this concept reads can be absent on a Claude Code version other than the one the design was written against, so each field is reported as absent rather than defaulted. A reader of the digest must distinguish "no cost recorded" from "cost is zero".
+- **A title you gave beats the one Claude Code generated.** `/rename` writes a `custom-title` record, and Claude Code itself ranks it above `ai-title`. So `title` is the last `customTitle` when there is one, otherwise the last `aiTitle`. Renaming is also the only fix for a session Claude Code never titled.
 - **Later records win.** Titles and summaries are rewritten as a session goes on, so the last one in the file is the current one.
 - **Subagent lines are ignored** (`isSidechain`), because they describe delegated work, not the session's own state.
 - **Ticket keys are ranked by recency, capped at four**, because long sessions mention dozens and only the recent ones say what the tab is doing now.
@@ -41,6 +42,7 @@ Turn a session transcript (often several megabytes of JSON lines) into the handf
 ## Acceptance criteria
 
 1. Given several `ai-title` records, then `title` is the last one's `aiTitle`.
+1a. Given one or more `custom-title` records, then `title` is the last one's `customTitle`, whatever `ai-title` records the transcript holds, before or after it.
 2. Given several `system` records with subtype `away_summary`, then `away` and `awayAt` come from the last one.
 3. Given a `last-prompt` record, then `lastPrompt` is its `lastPrompt`; given a `cost-state` record, then `costUsd` is its `totalCostUSD`; given no `cost-state` record, then `costUsd` is absent, not zero.
 4. `lastAssistant` is the text of the last assistant message that has non-empty text.
@@ -57,6 +59,7 @@ Turn a session transcript (often several megabytes of JSON lines) into the handf
 - `cost-state` is not written by every Claude Code version, and the version decides whether any cost is shown. Measured 16-11-2026: absent from every transcript written by 2.1.220 (a survey of all record types across 14 transcripts), present on 2.1.325. So `cost-state` arrived at or before 2.1.325 and after 2.1.220; the exact release is not known and does not need to be, since 2.1.325 is the version this design is written against. Criterion 3's cost clause is verified on 2.1.325 and known not to apply below it.
 - The record carries more than this concept reads: `totalCostUSD`, `totalAPIDuration`, `totalAPIDurationWithoutRetries`, `totalToolDuration`, `totalLinesAdded`, `totalLinesRemoved`, `totalDuration`, `startTime`, `modelUsage` and `hasUnknownModelCost`. Only `totalCostUSD` is used. The rest is recorded here because it is the only per-session usage data the CLI writes.
 - A session resumed across an upgrade keeps its old records: one transcript observed holding 526 records written by 2.1.220 and 27 by 2.1.325. A record's presence is therefore a property of the record, not of the file or of the installed version.
+- `ai-title` is not written for every session. Measured 30-11-2026 across 60 transcripts: every session with more than a handful of real prompts had one within about 30 records of its first real prompt, except one, which had none after 416 user records. It was the only session where `/restart` (an upgrade, resumed as the same session) ran before the first real prompt. Reading the 2.1.332 binary, the title generator keeps an "attempted" flag that is set from the session's state when it starts, which suggests a resumed session that already holds records is treated as already titled. This is inferred from one case and minified code, not established. Such a session falls back to its first prompt until it is renamed.
 - `cost-state` is not written on every turn. A session resumed on 2.1.325 and actively working had none after 27 records, while a session freshly started on 2.1.325 had one within seconds. When it is written is not established.
 - The whole file is read on every change. A long session costs a full re-parse each time it is appended to.
 
