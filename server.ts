@@ -78,6 +78,7 @@ function digest(path: string): Digest {
   const d: Digest = { tickets: [] };
   const tickets = new Set<string>();
   let lastToolUse: { id: string; name: string } | undefined;
+  let customTitle: string | undefined, aiTitle: string | undefined;
 
   for (const line of readFileSync(path, "utf8").split("\n")) {
     if (!line) continue;
@@ -85,7 +86,9 @@ function digest(path: string): Digest {
     try { o = JSON.parse(line); } catch { continue; }
     if (o.isSidechain) continue;
     switch (o.type) {
-      case "ai-title": d.title = o.aiTitle; break;
+      // A title given with /rename beats the generated one. See design/concepts/transcript-digest.md.
+      case "custom-title": if (o.customTitle) customTitle = o.customTitle; break;
+      case "ai-title": aiTitle = o.aiTitle; break;
       case "last-prompt": d.lastPrompt = o.lastPrompt; break;
       case "cost-state": d.costUsd = o.totalCostUSD; break;
       case "system":
@@ -116,6 +119,7 @@ function digest(path: string): Digest {
       }
     }
   }
+  if (customTitle ?? aiTitle) d.title = customTitle ?? aiTitle;
   if (d.title) for (const m of d.title.match(TICKET_RE) ?? []) if (isTicket(m)) { tickets.delete(m); tickets.add(m); }
   d.pendingTool = lastToolUse?.name;
   d.tickets = [...tickets].reverse().slice(0, 4); // most recently mentioned first
