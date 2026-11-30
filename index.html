@@ -188,6 +188,18 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;
 const ago = t => { if (!t) return ""; const s = (Date.now() - new Date(t)) / 1000;
   if (s < 90) return Math.round(s) + "s ago"; if (s < 5400) return Math.round(s/60) + " min ago";
   if (s < 172800) return Math.round(s/3600) + " h ago"; return Math.round(s/86400) + " d ago"; };
+// A relative time changes on every refresh, so it is rendered as a placeholder and filled in place.
+// Keeping it out of the rendered HTML means a card or view is only rebuilt when its content changes,
+// which keeps scroll position and selected text. See design/concepts/dashboard-ui.md criterion 7.
+const agoTag = t => t ? `<span data-ago="${esc(t)}"></span>` : "";
+function fillAges(root = document) {
+  for (const el of root.querySelectorAll("[data-ago]")) { const v = ago(el.dataset.ago); if (el.textContent !== v) el.textContent = v; }
+}
+// True when text the user has selected lies at least partly inside el; replacing el's content then would lose it.
+function holdsSelection(el) {
+  const sel = getSelection();
+  return !!(sel && !sel.isCollapsed && sel.rangeCount && sel.getRangeAt(0).intersectsNode(el));
+}
 // Last replies are Markdown. Every piece of text is escaped before any tag is added, so nothing in
 // a reply becomes live HTML. See design/concepts/dashboard-ui.md, criteria 22 to 25.
 const MD_BLOCK = /^\s*(```|#{1,6}\s|>|([-*+]|\d+[.)])\s|\|.*\|\s*$|([-*_])(\s*\3){2,}\s*$)/;
@@ -297,7 +309,7 @@ function headHtml(s) {
       <span class="tix">${(s.tickets||[]).map(t => `<span>${esc(t)}</span>`).join("")}</span>
     </div>
     ${s.away
-      ? `<div class="title hint" tabindex="0">${esc(s.title || s.firstPrompt || "(untitled)")}<div class="tip">${esc(s.away)} <span class="age">(${ago(s.awayAt)})</span></div></div>`
+      ? `<div class="title hint" tabindex="0">${esc(s.title || s.firstPrompt || "(untitled)")}<div class="tip">${esc(s.away)} <span class="age">(${agoTag(s.awayAt)})</span></div></div>`
       : `<div class="title">${esc(s.title || s.firstPrompt || "(untitled)")}</div>`}`;
 }
 function bodyHtml(s) {
@@ -307,7 +319,7 @@ function bodyHtml(s) {
 }
 function metaHtml(s, inView) {
   return `<div class="meta">
-      <span>last activity ${ago(s.lastAt)}</span>
+      <span>last activity ${agoTag(s.lastAt)}</span>
       ${s.startedAt ? `<span>started ${when(s.startedAt)}</span>` : ""}
       ${s.pid ? `<span>pid ${s.pid}</span>` : ""}
       ${s.live && s.status === "shell" ? `<span>background task running</span>` : ""}
@@ -365,7 +377,7 @@ function cardFor(s) {
     cards.set(s.sessionId, entry);
   }
   entry.el.style.setProperty("--c", COLOUR[s.attention]);
-  if (entry.html !== html) {
+  if (entry.html !== html && !holdsSelection(entry.head) && !holdsSelection(entry.body)) {
     const [head, body] = html.split("\u0000");
     if (entry.head.innerHTML !== head) entry.head.innerHTML = head;
     entry.body.innerHTML = body; entry.html = html;
@@ -425,6 +437,7 @@ function render() {
 
   if (hintCard) cards.get(hintCard)?.el.querySelector(".title.hint")?.focus({ preventScroll:true });
   renderView();
+  fillAges();
 
   const count = k => data.live.filter(s => s.attention === k).length;
   document.getElementById("counts").textContent =
@@ -649,7 +662,7 @@ function viewHeadHtml(s) {
     <div class="title" id="viewTitle">${esc(s.title || s.firstPrompt || "(untitled)")}</div>`;
 }
 function viewBodyHtml(s) {
-  return `${s.away ? `<div class="away">${esc(s.away)} (${ago(s.awayAt)})</div>` : ""}
+  return `${s.away ? `<div class="away">${esc(s.away)} (${agoTag(s.awayAt)})</div>` : ""}
     ${s.lastPrompt ? `<div class="vprompt">You last asked: ${esc(s.lastPrompt)}</div>` : ""}
     ${s.lastAssistant ? replyFullHtml(s.lastAssistant) : `<div class="muted">No reply yet.</div>`}
     ${metaHtml(s, true)}`;
@@ -694,12 +707,14 @@ function renderView() {
   view.s = s;
   viewEl.style.setProperty("--c", COLOUR[s.attention]);
   const head = viewHeadHtml(s), body = viewBodyHtml(s);
-  if (head !== view.head) { vHead.innerHTML = head; view.head = head; }
-  if (body !== view.body) { const top = vBody.scrollTop; vBody.innerHTML = body; vBody.scrollTop = top; view.body = body; }
+  // A change is held back while text in that part is selected, and applied on a later refresh.
+  if (head !== view.head && !holdsSelection(vHead)) { vHead.innerHTML = head; view.head = head; }
+  if (body !== view.body && !holdsSelection(vBody)) { const top = vBody.scrollTop; vBody.innerHTML = body; vBody.scrollTop = top; view.body = body; }
   // cardFor ties the composer to the card's reply toggle; in the view it follows canReply alone.
   entry.composer.hidden = !canReply(s);
   entry.ask.hidden = !entry.askFor;
   vNote.textContent = canReply(s) || entry.askFor ? "" : whyNoReply(s);
+  fillAges(viewEl);
 }
 viewEl.addEventListener("close", () => {
   const { id, entry, wasOpen } = view;
