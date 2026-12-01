@@ -10,9 +10,11 @@
 --   submission).
 --
 -- osascript terminal.applescript close /dev/ttysNNN
---   Closes the tab's window if the tab holds only login and a shell and is the window's
---   only tab; types "exit" into the shell if it holds only those but shares the window.
---   Prints "closed", "exited", "busy:<processes>" or "notab".
+--   Closes the tab if it holds only login and a shell, which ends the shell. Terminal's
+--   dictionary lists each tab as a window of its own, so closing that window closes only this
+--   tab; the real window's other tabs stay open. Never types "exit": whether a tab closes when
+--   its shell exits is a profile setting, and its default leaves "[Process completed]".
+--   Prints "closed", "busy:<processes>", "shared" (listed with other tabs, left open) or "notab".
 --
 -- osascript terminal.applescript screen /dev/ttysNNN
 --   Prints the last 6,000 characters of the tab's text, or "notab".
@@ -68,12 +70,10 @@ on run argv
                 return "busy:" & (procs as text)
               end if
             end repeat
-            if (count of tabs of w) is 1 then
-              close w
-              return "closed"
-            end if
-            do script "exit" in t
-            return "exited"
+            -- Never seen, but closing a window with several tabs would close the others too.
+            if (count of tabs of w) is not 1 then return "shared"
+            close w
+            return "closed"
           end if
         end if
       end repeat

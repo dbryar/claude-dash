@@ -139,6 +139,11 @@ function transcriptCwd(path: string): string {
   try { return JSON.parse(readFileSync(path, "utf8").split("\n").find((l) => l.includes('"cwd"')) ?? "{}").cwd ?? ""; } catch { return ""; }
 }
 
+// True when a tty's processes, one command per line from ps, are only login and a shell.
+const SHELLS = new Set(["login", "zsh", "bash", "sh", "fish"]);
+const onlyShell = (ps: string) =>
+  ps.split("\n").map((c) => c.trim().replace(/^-/, "").replace(/^.*\//, "")).filter(Boolean).every((c) => SHELLS.has(c));
+
 function alive(pid: number) {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
@@ -378,24 +383,30 @@ async function closeSession(id: string, confirmed: boolean): Promise<[number, st
   const label = attention(s.status, tp ? digest(tp) : { tickets: [] }, true);
   if (label !== "idle" && !confirmed)
     return [409, `confirmation needed: the session is ${label === "working" ? "working" : "waiting on you"}`];
-  const tty = (await run(["ps", "-o", "tty=", "-p", String(s.pid)])).out;
+  const [tty, pgid] = (await run(["ps", "-o", "tty=,pgid=", "-p", String(s.pid)])).out.trim().split(/\s+/);
 
-  try { process.kill(s.pid, "SIGTERM"); } catch {}
+  // claude leads the process group its MCP servers, caffeinate and background tasks join, so
+  // signal the group and they stop with it. Only when claude is the leader, so nothing outside
+  // the session is touched. See design/concepts/session-closing.md criterion 6a.
+  const target = Number(pgid) === s.pid ? -s.pid : s.pid;
+  try { process.kill(target, "SIGTERM"); } catch {}
   for (let i = 0; i < 50 && alive(s.pid); i++) await sleep(100);
   if (alive(s.pid)) {
-    try { process.kill(s.pid, "SIGKILL"); } catch {}
+    try { process.kill(target, "SIGKILL"); } catch {}
     for (let i = 0; i < 20 && alive(s.pid); i++) await sleep(100);
   }
   if (alive(s.pid)) return [502, `process ${s.pid} did not stop`];
 
-  if (!tty || tty.startsWith("?")) return [200, null, "the session had no Terminal window"];
-  await sleep(300); // let Terminal notice the process has gone
+  if (!tty || tty.startsWith("?")) return [200, null, "the session had no Terminal tab"];
+  // The shell can briefly run something of its own as the job ends; give the tab up to 3 s to
+  // hold only login and the shell before the script judges it (criterion 6b).
+  for (let i = 0; i < 30 && !onlyShell((await run(["ps", "-t", tty, "-o", "comm="])).out); i++) await sleep(100);
   const r = await run(["osascript", join(import.meta.dir, "terminal.applescript"), "close", `/dev/${tty}`]);
-  if (r.code !== 0) return [200, null, "the window was left open: Terminal could not be controlled"];
-  if (r.out === "closed") return [200, null, "the window was closed"];
-  if (r.out === "exited") return [200, null, "the shell was exited; the tab shares a window"];
-  if (r.out.startsWith("busy:")) return [200, null, `the window was left open: still running ${r.out.slice(5)}`];
-  return [200, null, "no Terminal window was found"];
+  if (r.code !== 0) return [200, null, "the tab was left open: Terminal could not be controlled"];
+  if (r.out === "closed") return [200, null, "the tab was closed"];
+  if (r.out === "shared") return [200, null, "the tab was left open: Terminal listed it with other tabs"];
+  if (r.out.startsWith("busy:")) return [200, null, `the tab was left open: still running ${r.out.slice(5)}`];
+  return [200, null, "no Terminal tab was found"];
 }
 
 async function closeRoute(req: Request, id: string) {

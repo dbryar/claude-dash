@@ -513,7 +513,7 @@ async function closeSession(id, button) {
   let confirmed = false;
   if (s.attention !== "idle") {
     const state = s.attention === "working" ? "still working" : "waiting on you";
-    if (!confirm(`Close ${s.name || "this session"}? It is ${state}.\n\nIts Claude process will be stopped and its Terminal window closed. You can resume it from the closed column.`)) return;
+    if (!confirm(`Close ${s.name || "this session"}? It is ${state}.\n\nIts Claude process will be stopped and its Terminal tab closed. You can resume it from the closed column.`)) return;
     confirmed = true;
   }
   button.disabled = true; note.hidden = true;

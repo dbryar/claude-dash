@@ -24,7 +24,7 @@ Each waiting or idle card has a **reply** button. Type the next prompt there and
 
 When Claude asks a question with options, the card shows the question as it appears in the terminal, one question at a time, with the same options and a box to type your own answer. Choose and press **Answer**, and the dashboard presses the keys in that session's tab; the card then shows the next question, and finally a **Submit answers** button with your answers listed. The dashboard reads the question from the Terminal tab's text, because Claude Code only writes it to the transcript once it has been answered.
 
-Each open card also has a **×** in its top-right corner. It stops that session's Claude process and closes its Terminal window. An idle session closes straight away; one that is waiting on you or still working asks first. The conversation isn't lost: the session moves to the closed column, where **copy resume** brings it back.
+Each open card also has a **×** in its top-right corner. It stops that session's Claude process, and anything it started, and closes its Terminal tab. An idle session closes straight away; one that is waiting on you or still working asks first. The conversation isn't lost: the session moves to the closed column, where **copy resume** brings it back.
 
 To start a new session, press **new session** in the header, choose a directory (it suggests the ones your sessions run in, and remembers the last one) and press **Start**. The dashboard opens a new tab behind the frontmost Terminal tab and runs `claude` there. To bring back a closed session, press **resume** on its card, or pick it in the form's session list; it resumes in the directory it ran in.
 

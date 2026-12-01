@@ -80,8 +80,8 @@ flowchart LR
     starting -->|"is it closed? its transcript directory"| discovery
     starting -.->|"Cmd-T, unless macOS merges windows into tabs"| sysevents
     starting -.->|"osascript: do script cd and claude in the new tab, or a new window"| terminal
-    closing -.->|"SIGTERM, then SIGKILL"| cc
-    closing -.->|"osascript: close window or exit shell"| terminal
+    closing -.->|"SIGTERM, then SIGKILL, to claude's process group"| cc
+    closing -.->|"osascript: close the tab"| terminal
     delivery -.->|"reads pid and status"| cc
     delivery -.->|"osascript: do script in the tab with the session's tty"| terminal
     supervision -.->|"installs agents into"| launchd
