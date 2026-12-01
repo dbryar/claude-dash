@@ -48,7 +48,7 @@ Serve the dashboard and its data to a browser on the same machine, accept prompt
 
 1. The server listens on `127.0.0.1` only, on the configured port.
 2. `GET /` returns `index.html` as `text/html; charset=utf-8`.
-3. `GET /api/sessions` returns JSON with `generatedAt`, `live`, `closed` and `permissionMode`, the configured default for starting sessions.
+3. `GET /api/sessions` returns JSON with `generatedAt`, `live`, `closed` and `permissionMode`, the configured default for starting sessions. Each live session carries its `mark` once [Tab marking](tab-marking.md) has given it one.
 4. `GET /healthz` returns JSON with `ok: true`, `pid`, `startedAt` and `codeHash`.
 5. `codeHash` equals the SHA-256 of the bytes of `server.ts`, `index.html` and `.env` (if present), concatenated in that order, as they were when the process started.
 6. `POST /api/sessions/<id>/prompt` with JSON `{"text": "..."}` hands the text to [Prompt delivery](prompt-delivery.md) and returns `{"ok": true}` on success, or `{"ok": false, "error": "<reason>"}` with the status codes listed under design decisions.

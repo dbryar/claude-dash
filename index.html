@@ -42,7 +42,7 @@
     input[type=search] { max-width:none }
   }
 
-  .card { position:relative; background:var(--card); border:1px solid var(--line); border-left:4px solid var(--c); border-radius:8px; padding:10px 12px; flex:none }
+  .card { position:relative; background:var(--card); border:1px solid var(--line); border-left:4px solid var(--edge, var(--c)); border-radius:8px; padding:10px 12px; flex:none }
   .top { display:flex; gap:6px 8px; align-items:center; flex-wrap:wrap; padding-right:52px }
   .acts { position:absolute; top:6px; right:6px; display:flex; gap:2px }
   .x { width:24px; height:24px; border:0; border-radius:12px; background:transparent; color:var(--muted); font:18px/24px system-ui, sans-serif; cursor:pointer; padding:0 }
@@ -55,6 +55,7 @@
   .title { font-size:15px; font-weight:600; margin:6px 0 4px; overflow-wrap:anywhere }
   /* One line, at most 80 characters, so a first-prompt fallback cannot fill the card. The away
      summary tip is a sibling of this span, so it still wraps. See design/concepts/dashboard-ui.md criterion 5. */
+  .mark { font-size:13px; margin-right:2px }
   .title .tt { display:block; max-width:80ch; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
   /* Away summary: a hint on the title, on hover, or on focus/tap where there is no pointer. */
   .title.hint { cursor:help; text-decoration:underline dotted var(--muted); text-underline-offset:3px; outline:none }
@@ -187,6 +188,11 @@ const COLUMNS = [
   { key:"closed",    label:"Closed, resumable", colour:"var(--closed)", optional:true },
 ];
 const COLOUR = Object.fromEntries(COLUMNS.map(c => [c.key, c.colour]));
+// The colour each tab marker is drawn in, for the card's left edge. The emoji shown beside the
+// name is the exact match; this is the nearest flat colour. See design/concepts/tab-marking.md.
+const MARK_COLOUR = { "🔴":"#e0443e", "🟠":"#f0901e", "🟡":"#f6c83e", "🟢":"#5cb85c", "🔵":"#2f86d8", "🟣":"#9b59b6", "🟤":"#9a6648", "⚫":"#3a3a3a", "⚪":"#c9c9c9",
+  "🟥":"#e0443e", "🟧":"#f0901e", "🟨":"#f6c83e", "🟩":"#5cb85c", "🟦":"#2f86d8", "🟪":"#9b59b6", "🟫":"#9a6648", "⬛":"#3a3a3a", "⬜":"#c9c9c9" };
+const markHtml = s => s.mark ? `<span class="mark" title="Marks this session's Terminal tab">${esc(s.mark)}</span>` : "";
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const ago = t => { if (!t) return ""; const s = (Date.now() - new Date(t)) / 1000;
   if (s < 90) return Math.round(s) + "s ago"; if (s < 5400) return Math.round(s/60) + " min ago";
@@ -307,7 +313,7 @@ const colEl = key => board.querySelector(`.col[data-key="${CSS.escape(key)}"]`);
 function cardHtml(s) { return headHtml(s) + "\u0000" + bodyHtml(s); }
 function headHtml(s) {
   return `<div class="acts"><button class="x" data-open title="Open the full session view" aria-label="Open">⤢</button>${s.live ? `<button class="x" data-close title="Close this session">×</button>` : ""}</div><div class="top">
-      ${s.name ? `<span class="name">${esc(s.name)}</span>` : ""}
+      ${markHtml(s)}${s.name ? `<span class="name">${esc(s.name)}</span>` : ""}
       <span class="muted">${esc(s.repo)}</span>
       <span class="tix">${(s.tickets||[]).map(t => `<span>${esc(t)}</span>`).join("")}</span>
     </div>
@@ -380,6 +386,7 @@ function cardFor(s) {
     cards.set(s.sessionId, entry);
   }
   entry.el.style.setProperty("--c", COLOUR[s.attention]);
+  if (MARK_COLOUR[s.mark]) entry.el.style.setProperty("--edge", MARK_COLOUR[s.mark]); else entry.el.style.removeProperty("--edge");
   if (entry.html !== html && !holdsSelection(entry.head) && !holdsSelection(entry.body)) {
     const [head, body] = html.split("\u0000");
     if (entry.head.innerHTML !== head) entry.head.innerHTML = head;
@@ -657,7 +664,7 @@ const view = { id:null, entry:null, s:null, head:null, body:null, wasOpen:false 
 const LABEL = Object.fromEntries(COLUMNS.map(c => [c.key, c.label]));
 function viewHeadHtml(s) {
   return `<div class="top">
-      ${s.name ? `<span class="name">${esc(s.name)}</span>` : ""}
+      ${markHtml(s)}${s.name ? `<span class="name">${esc(s.name)}</span>` : ""}
       <span class="muted">${esc(s.repo)}</span>
       <span class="lbl">${esc(LABEL[s.attention] || s.attention)}</span>
       <span class="tix">${(s.tickets||[]).map(t => `<span>${esc(t)}</span>`).join("")}</span>

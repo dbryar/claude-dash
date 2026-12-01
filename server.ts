@@ -18,6 +18,7 @@ const SESSIONS = join(HOME, ".claude", "sessions");
 const PROJECTS = join(HOME, ".claude", "projects");
 const PORT = Number(process.env.SESSION_BOARD_PORT ?? 7377);
 const RECENT_DAYS = Number(process.env.SESSION_BOARD_RECENT_DAYS ?? 7);
+const TAB_MARKS = process.env.SESSION_BOARD_TAB_MARKS !== "off";
 // Permission mode for sessions started or resumed from the board. See design/concepts/session-starting.md.
 const PERMISSION_FLAGS: Record<string, string[]> = {
   skip: ["--dangerously-skip-permissions"],
@@ -269,6 +270,7 @@ function collect() {
       attention: attention(s.status, d as Digest, true),
       // Owned by prompt delivery, not inferred from the label. See design/concepts/prompt-delivery.md.
       canReply: AT_PROMPT.has(s.status),
+      mark: marks.get(s.sessionId),
       ...d,
     });
   }
@@ -297,6 +299,55 @@ function collect() {
   }
   closed.sort((a, b) => (b.lastAt ?? "").localeCompare(a.lastAt ?? ""));
   return { generatedAt: new Date().toISOString(), live, closed, permissionMode: PERMISSION_MODE };
+}
+
+// ---- Tab marking (design/concepts/tab-marking.md) ----
+// Each live session gets a coloured marker, kept at the start of its Terminal tab's title so a
+// card can be matched to its tab. Claude Code replaces the title when a turn starts and ends,
+// which removes the marker, so this puts it back every 5 seconds.
+const MARKS = ["🔴", "🟠", "🟡", "🟢", "🔵", "🟣", "🟤", "⚫", "⚪", "🟥", "🟧", "🟨", "🟩", "🟦", "🟪", "🟫", "⬛", "⬜"];
+const marks = new Map<string, string>(); // sessionId -> marker
+const leadingMark = (title: string) => MARKS.find((m) => title.startsWith(m));
+const withoutMark = (title: string) => { const m = leadingMark(title); return m ? title.slice(m.length).trimStart() : title; };
+
+async function markTabs() {
+  const live = liveEntries();
+  const ids = new Set(live.map((s) => s.sessionId));
+  for (const id of marks.keys()) if (!ids.has(id)) marks.delete(id);
+  if (!live.length) return;
+  const ttys = new Map<string, string>(); // sessionId -> /dev/tty
+  const ps = (await run(["ps", "-o", "pid=,tty=", "-p", live.map((s) => s.pid).join(",")])).out;
+  const byPid = new Map(ps.split("\n").map((l) => l.trim().split(/\s+/)).map(([p, t]) => [Number(p), t]));
+  for (const s of live) { const t = byPid.get(s.pid); if (t && !t.startsWith("?")) ttys.set(s.sessionId, `/dev/${t}`); }
+  const r = await run(["osascript", SCRIPT, "titles"]);
+  if (r.code !== 0) return; // Terminal cannot be controlled: the board works without markers.
+  const titles = new Map<string, string>(); // tty -> custom title
+  for (const line of r.out.split("\n")) { const i = line.indexOf("\t"); if (i > 0) titles.set(line.slice(0, i), line.slice(i + 1)); }
+  const used = new Set(marks.values());
+  // A marker already in the tab's title survives a server restart (criterion 7).
+  for (const [id, tty] of ttys) {
+    const m = leadingMark(titles.get(tty) ?? "");
+    if (!marks.has(id) && m && !used.has(m)) { marks.set(id, m); used.add(m); }
+  }
+  // Oldest first, so a burst of new sessions is marked in the order they started.
+  for (const s of [...live].sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0))) {
+    if (marks.has(s.sessionId) || !ttys.has(s.sessionId)) continue;
+    const m = MARKS.find((x) => !used.has(x));
+    if (!m) break;
+    marks.set(s.sessionId, m); used.add(m);
+  }
+  const writes: string[] = [];
+  for (const [id, tty] of ttys) {
+    const m = marks.get(id), title = titles.get(tty);
+    if (!m || title === undefined || title === m || title.startsWith(`${m} `)) continue;
+    writes.push(tty, `${m} ${withoutMark(title)}`.trimEnd());
+  }
+  if (writes.length) await run(["osascript", SCRIPT, "settitles", ...writes]);
+}
+if (TAB_MARKS) {
+  let marking = false;
+  const tick = async () => { if (marking) return; marking = true; try { await markTabs(); } catch {} finally { marking = false; } };
+  setTimeout(tick, 0); setInterval(tick, 5000);
 }
 
 // ---- Prompt delivery (design/concepts/prompt-delivery.md) ----
