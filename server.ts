@@ -18,6 +18,7 @@ const SESSIONS = join(HOME, ".claude", "sessions");
 const PROJECTS = join(HOME, ".claude", "projects");
 const PORT = Number(process.env.SESSION_BOARD_PORT ?? 7377);
 const RECENT_DAYS = Number(process.env.SESSION_BOARD_RECENT_DAYS ?? 7);
+const TAB_MARKS = process.env.SESSION_BOARD_TAB_MARKS !== "off";
 // Permission mode for sessions started or resumed from the board. See design/concepts/session-starting.md.
 const PERMISSION_FLAGS: Record<string, string[]> = {
   skip: ["--dangerously-skip-permissions"],
@@ -138,6 +139,11 @@ function findTranscript(sessionId: string): string | undefined {
 function transcriptCwd(path: string): string {
   try { return JSON.parse(readFileSync(path, "utf8").split("\n").find((l) => l.includes('"cwd"')) ?? "{}").cwd ?? ""; } catch { return ""; }
 }
+
+// True when a tty's processes, one command per line from ps, are only login and a shell.
+const SHELLS = new Set(["login", "zsh", "bash", "sh", "fish"]);
+const onlyShell = (ps: string) =>
+  ps.split("\n").map((c) => c.trim().replace(/^-/, "").replace(/^.*\//, "")).filter(Boolean).every((c) => SHELLS.has(c));
 
 function alive(pid: number) {
   try { process.kill(pid, 0); return true; } catch { return false; }
@@ -264,6 +270,7 @@ function collect() {
       attention: attention(s.status, d as Digest, true),
       // Owned by prompt delivery, not inferred from the label. See design/concepts/prompt-delivery.md.
       canReply: AT_PROMPT.has(s.status),
+      mark: marks.get(s.sessionId),
       ...d,
     });
   }
@@ -292,6 +299,55 @@ function collect() {
   }
   closed.sort((a, b) => (b.lastAt ?? "").localeCompare(a.lastAt ?? ""));
   return { generatedAt: new Date().toISOString(), live, closed, permissionMode: PERMISSION_MODE };
+}
+
+// ---- Tab marking (design/concepts/tab-marking.md) ----
+// Each live session gets a coloured marker, kept at the start of its Terminal tab's title so a
+// card can be matched to its tab. Claude Code replaces the title when a turn starts and ends,
+// which removes the marker, so this puts it back every 5 seconds.
+const MARKS = ["🔴", "🟠", "🟡", "🟢", "🔵", "🟣", "🟤", "⚫", "⚪", "🟥", "🟧", "🟨", "🟩", "🟦", "🟪", "🟫", "⬛", "⬜"];
+const marks = new Map<string, string>(); // sessionId -> marker
+const leadingMark = (title: string) => MARKS.find((m) => title.startsWith(m));
+const withoutMark = (title: string) => { const m = leadingMark(title); return m ? title.slice(m.length).trimStart() : title; };
+
+async function markTabs() {
+  const live = liveEntries();
+  const ids = new Set(live.map((s) => s.sessionId));
+  for (const id of marks.keys()) if (!ids.has(id)) marks.delete(id);
+  if (!live.length) return;
+  const ttys = new Map<string, string>(); // sessionId -> /dev/tty
+  const ps = (await run(["ps", "-o", "pid=,tty=", "-p", live.map((s) => s.pid).join(",")])).out;
+  const byPid = new Map(ps.split("\n").map((l) => l.trim().split(/\s+/)).map(([p, t]) => [Number(p), t]));
+  for (const s of live) { const t = byPid.get(s.pid); if (t && !t.startsWith("?")) ttys.set(s.sessionId, `/dev/${t}`); }
+  const r = await run(["osascript", SCRIPT, "titles"]);
+  if (r.code !== 0) return; // Terminal cannot be controlled: the board works without markers.
+  const titles = new Map<string, string>(); // tty -> custom title
+  for (const line of r.out.split("\n")) { const i = line.indexOf("\t"); if (i > 0) titles.set(line.slice(0, i), line.slice(i + 1)); }
+  const used = new Set(marks.values());
+  // A marker already in the tab's title survives a server restart (criterion 7).
+  for (const [id, tty] of ttys) {
+    const m = leadingMark(titles.get(tty) ?? "");
+    if (!marks.has(id) && m && !used.has(m)) { marks.set(id, m); used.add(m); }
+  }
+  // Oldest first, so a burst of new sessions is marked in the order they started.
+  for (const s of [...live].sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0))) {
+    if (marks.has(s.sessionId) || !ttys.has(s.sessionId)) continue;
+    const m = MARKS.find((x) => !used.has(x));
+    if (!m) break;
+    marks.set(s.sessionId, m); used.add(m);
+  }
+  const writes: string[] = [];
+  for (const [id, tty] of ttys) {
+    const m = marks.get(id), title = titles.get(tty);
+    if (!m || title === undefined || title === m || title.startsWith(`${m} `)) continue;
+    writes.push(tty, `${m} ${withoutMark(title)}`.trimEnd());
+  }
+  if (writes.length) await run(["osascript", SCRIPT, "settitles", ...writes]);
+}
+if (TAB_MARKS) {
+  let marking = false;
+  const tick = async () => { if (marking) return; marking = true; try { await markTabs(); } catch {} finally { marking = false; } };
+  setTimeout(tick, 0); setInterval(tick, 5000);
 }
 
 // ---- Prompt delivery (design/concepts/prompt-delivery.md) ----
@@ -378,24 +434,30 @@ async function closeSession(id: string, confirmed: boolean): Promise<[number, st
   const label = attention(s.status, tp ? digest(tp) : { tickets: [] }, true);
   if (label !== "idle" && !confirmed)
     return [409, `confirmation needed: the session is ${label === "working" ? "working" : "waiting on you"}`];
-  const tty = (await run(["ps", "-o", "tty=", "-p", String(s.pid)])).out;
+  const [tty, pgid] = (await run(["ps", "-o", "tty=,pgid=", "-p", String(s.pid)])).out.trim().split(/\s+/);
 
-  try { process.kill(s.pid, "SIGTERM"); } catch {}
+  // claude leads the process group its MCP servers, caffeinate and background tasks join, so
+  // signal the group and they stop with it. Only when claude is the leader, so nothing outside
+  // the session is touched. See design/concepts/session-closing.md criterion 6a.
+  const target = Number(pgid) === s.pid ? -s.pid : s.pid;
+  try { process.kill(target, "SIGTERM"); } catch {}
   for (let i = 0; i < 50 && alive(s.pid); i++) await sleep(100);
   if (alive(s.pid)) {
-    try { process.kill(s.pid, "SIGKILL"); } catch {}
+    try { process.kill(target, "SIGKILL"); } catch {}
     for (let i = 0; i < 20 && alive(s.pid); i++) await sleep(100);
   }
   if (alive(s.pid)) return [502, `process ${s.pid} did not stop`];
 
-  if (!tty || tty.startsWith("?")) return [200, null, "the session had no Terminal window"];
-  await sleep(300); // let Terminal notice the process has gone
+  if (!tty || tty.startsWith("?")) return [200, null, "the session had no Terminal tab"];
+  // The shell can briefly run something of its own as the job ends; give the tab up to 3 s to
+  // hold only login and the shell before the script judges it (criterion 6b).
+  for (let i = 0; i < 30 && !onlyShell((await run(["ps", "-t", tty, "-o", "comm="])).out); i++) await sleep(100);
   const r = await run(["osascript", join(import.meta.dir, "terminal.applescript"), "close", `/dev/${tty}`]);
-  if (r.code !== 0) return [200, null, "the window was left open: Terminal could not be controlled"];
-  if (r.out === "closed") return [200, null, "the window was closed"];
-  if (r.out === "exited") return [200, null, "the shell was exited; the tab shares a window"];
-  if (r.out.startsWith("busy:")) return [200, null, `the window was left open: still running ${r.out.slice(5)}`];
-  return [200, null, "no Terminal window was found"];
+  if (r.code !== 0) return [200, null, "the tab was left open: Terminal could not be controlled"];
+  if (r.out === "closed") return [200, null, "the tab was closed"];
+  if (r.out === "shared") return [200, null, "the tab was left open: Terminal listed it with other tabs"];
+  if (r.out.startsWith("busy:")) return [200, null, `the tab was left open: still running ${r.out.slice(5)}`];
+  return [200, null, "no Terminal tab was found"];
 }
 
 async function closeRoute(req: Request, id: string) {

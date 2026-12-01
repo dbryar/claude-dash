@@ -26,6 +26,7 @@ This folder is the design that the code is built against. Code is generated from
 | Session closing | [`concepts/session-closing.md`](concepts/session-closing.md) | Stops a session's process and closes its Terminal window, leaving it resumable |
 | Session starting | [`concepts/session-starting.md`](concepts/session-starting.md) | Starts a new session, or resumes a closed one, in a new Terminal tab and a chosen permission mode |
 | Service supervision | [`concepts/service-supervision.md`](concepts/service-supervision.md) | Runs the server as a per-user LaunchAgent that restarts on exit |
+| Tab marking | [`concepts/tab-marking.md`](concepts/tab-marking.md) | Gives each live session a coloured marker, shown on its card and at the start of its Terminal tab's title |
 | Watchdog | [`concepts/watchdog.md`](concepts/watchdog.md) | Restarts the server when it hangs or when its code or settings change |
 
 ## Coordination map
@@ -44,6 +45,7 @@ flowchart LR
     view["Session view"]
     supervision["Service supervision"]
     watchdog["Watchdog"]
+    marking["Tab marking"]
     delivery["Prompt delivery"]
     closing["Session closing"]
     answering["Question answering"]
@@ -80,10 +82,14 @@ flowchart LR
     starting -->|"is it closed? its transcript directory"| discovery
     starting -.->|"Cmd-T, unless macOS merges windows into tabs"| sysevents
     starting -.->|"osascript: do script cd and claude in the new tab, or a new window"| terminal
-    closing -.->|"SIGTERM, then SIGKILL"| cc
-    closing -.->|"osascript: close window or exit shell"| terminal
+    closing -.->|"SIGTERM, then SIGKILL, to claude's process group"| cc
+    closing -.->|"osascript: close the tab"| terminal
     delivery -.->|"reads pid and status"| cc
     delivery -.->|"osascript: do script in the tab with the session's tty"| terminal
+    marking -->|"live sessions and pids, every 5 s"| discovery
+    marking -.->|"osascript: read tab titles, put the marker back"| terminal
+    api -->|"each live session's marker"| marking
+    config -->|"marking on or off"| marking
     supervision -.->|"installs agents into"| launchd
     launchd -.->|"starts and restarts"| api
     launchd -.->|"runs every 30 s and on file change"| watchdog

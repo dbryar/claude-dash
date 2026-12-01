@@ -10,9 +10,11 @@
 --   submission).
 --
 -- osascript terminal.applescript close /dev/ttysNNN
---   Closes the tab's window if the tab holds only login and a shell and is the window's
---   only tab; types "exit" into the shell if it holds only those but shares the window.
---   Prints "closed", "exited", "busy:<processes>" or "notab".
+--   Closes the tab if it holds only login and a shell, which ends the shell. Terminal's
+--   dictionary lists each tab as a window of its own, so closing that window closes only this
+--   tab; the real window's other tabs stay open. Never types "exit": whether a tab closes when
+--   its shell exits is a profile setting, and its default leaves "[Process completed]".
+--   Prints "closed", "busy:<processes>", "shared" (listed with other tabs, left open) or "notab".
 --
 -- osascript terminal.applescript screen /dev/ttysNNN
 --   Prints the last 6,000 characters of the tab's text, or "notab".
@@ -20,6 +22,14 @@
 -- osascript terminal.applescript keys /dev/ttysNNN "<keys>"
 --   Writes the keys once. do script always follows them with a line feed, which Claude Code's
 --   menus read as Enter, so each write is one step that ends in Enter. Prints "ok" or "notab".
+--
+-- osascript terminal.applescript titles
+--   Prints one line per tab: its tty, a tab character, then its custom title.
+--
+-- osascript terminal.applescript settitles /dev/ttysNNN "<title>" [/dev/ttysMMM "<title>"...]
+--   Sets each tab's custom title and shows it. Tabs not found are skipped. Prints "ok".
+--   Claude Code writes the same custom-title slot, so a title set here lasts until Claude Code
+--   next sets one. See design/concepts/tab-marking.md.
 --
 -- osascript terminal.applescript new "<directory>" [<claude argument>...]
 --   Starts claude in the directory, with each argument shell-quoted, in a new tab of the frontmost
@@ -34,6 +44,8 @@
 --   The caller has checked the directory exists.
 on run argv
   set action to item 1 of argv
+  if action is "titles" then return tabTitles()
+  if action is "settitles" then return setTitles(argv)
   set target to item 2 of argv
   if action is "new" then
     set cmd to "cd " & quoted form of target & " && claude"
@@ -68,12 +80,10 @@ on run argv
                 return "busy:" & (procs as text)
               end if
             end repeat
-            if (count of tabs of w) is 1 then
-              close w
-              return "closed"
-            end if
-            do script "exit" in t
-            return "exited"
+            -- Never seen, but closing a window with several tabs would close the others too.
+            if (count of tabs of w) is not 1 then return "shared"
+            close w
+            return "closed"
           end if
         end if
       end repeat
@@ -163,3 +173,32 @@ on restoreFront(prevApp)
   if prevApp is "" or prevApp is "com.apple.Terminal" then return
   do shell script "open -b " & quoted form of prevApp
 end restoreFront
+
+on tabTitles()
+  set out to ""
+  tell application "Terminal"
+    repeat with w in windows
+      repeat with t in tabs of w
+        set out to out & (tty of t) & (character id 9) & (custom title of t) & linefeed
+      end repeat
+    end repeat
+  end tell
+  return out
+end tabTitles
+
+on setTitles(argv)
+  tell application "Terminal"
+    repeat with i from 2 to (count of argv) - 1 by 2
+      set target to item i of argv
+      repeat with w in windows
+        repeat with t in tabs of w
+          if tty of t is target then
+            set custom title of t to item (i + 1) of argv
+            set title displays custom title of t to true
+          end if
+        end repeat
+      end repeat
+    end repeat
+  end tell
+  return "ok"
+end setTitles
