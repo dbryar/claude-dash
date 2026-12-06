@@ -1,0 +1,15 @@
+────────────────────────────────────────────────────────────
+←  ☐ Colour  ☐ Size  ☐ Sort  ✔ Submit  →
+
+│ Which colour should the cards use?
+│ This sets the accent for every card on the board.
+
+❯ 1. Red
+     Red accent on every card.
+  2. Blue
+     Blue accent on every card.
+  3. Type something.
+────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel
