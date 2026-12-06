@@ -1,0 +1,19 @@
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Colour  ☒ Size  ☒ Sort  ✔ Submit  →
+
+Review your answers
+
+ │ ● Which colour should the cards use?
+ │   This sets the accent for every card on the board.
+   → A deep forest green, like the colour of pine needles after rain, but slightly muted so it does not clash with the 
+   badges
+ │ ● When the board has more than twenty sessions open at once and the window is narrow, which card size should it fall
+ │   back to so that the waiting column stays readable without scrolling sideways?
+   → medium
+ ● Which sort order?
+   → Newest
+
+❯ 1. Submit answers
+  2. Cancel
+
+

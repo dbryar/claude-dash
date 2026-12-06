@@ -344,7 +344,8 @@ async function markTabs() {
   }
   if (writes.length) await run(["osascript", SCRIPT, "settitles", ...writes]);
 }
-if (TAB_MARKS) {
+// Not when imported by the tests.
+if (TAB_MARKS && import.meta.main) {
   let marking = false;
   const tick = async () => { if (marking) return; marking = true; try { await markTabs(); } catch {} finally { marking = false; } };
   setTimeout(tick, 0); setInterval(tick, 5000);
@@ -475,17 +476,60 @@ async function closeRoute(req: Request, id: string) {
 // The highlight and ticks are read from the screen before every step: pressing up from the first
 // option wraps to "Chat about this" and declines the question, so the highlight cannot be reset blind.
 const UP = "\x1b[A", DOWN = "\x1b[B";
+const PASTE_START = "\x1b[200~", PASTE_END = "\x1b[201~";
 const SCRIPT = join(import.meta.dir, "terminal.applescript");
 const squash = (t: string) => t.replace(/\s+/g, " ").trim();
 const moves = (from: number, to: number) => (to > from ? DOWN : UP).repeat(Math.abs(to - from));
 
 type Tab = { title: string; done: boolean };
-type MenuOption = { label: string; description?: string; ticked?: boolean };
+type MenuOption = { label: string; description?: string; ticked?: boolean; preview?: string };
 type Menu =
-  | { kind: "question"; tabs: Tab[]; question: string; multi: boolean; options: MenuOption[]; cursor: number }
+  | { kind: "question"; tabs: Tab[]; question: string; multi: boolean; options: MenuOption[]; cursor: number;
+      freeText: boolean; typed?: string }
   | { kind: "review"; tabs: Tab[]; answers: { question: string; answer: string }[]; unanswered: boolean; onSubmit: boolean };
 
 const OPTION_LINE = /^(❯| ) (\d+)\. (?:\[(.)\] )?(.*)$/;
+// A long or multi-line question is drawn with a "│ " gutter, on the question page and the review.
+const unGutter = (l: string) => l.replace(/^(\s*)│ ?/, "$1");
+
+// Reads the review screen: each answered question ("● ", wrapped lines indented) and its answer
+// ("→ ", wrapped lines indented by three spaces), gutter or not.
+function parseReview(body: string[]): { question: string; answer: string }[] {
+  const answers: { question: string; answer: string }[] = [];
+  let into: "question" | "answer" | null = null;
+  for (const raw of body.slice(body.findIndex((l) => /^Review your answers$/.test(l.trim())) + 1)) {
+    if (OPTION_LINE.test(raw)) break; // "1. Submit answers"
+    const l = unGutter(raw), t = l.trim();
+    const q = t.match(/^● (.*)$/), a = t.match(/^→ (.*)$/);
+    if (q) { answers.push({ question: q[1], answer: "" }); into = "question"; }
+    else if (a && answers.length) { answers[answers.length - 1].answer = a[1]; into = "answer"; }
+    else if (t && into && /^\s{3,}\S/.test(l)) answers[answers.length - 1][into] += " " + t;
+    else into = null;
+  }
+  return answers.map((x) => ({ question: squash(x.question), answer: squash(x.answer) }));
+}
+
+// The preview layout puts a box beside the options, starting at the same column on every line.
+// Returns each line split into its left (options) and right (box) parts, and the box's contents.
+function splitPreview(lines: string[]): { left: string[]; preview?: string } {
+  const top = lines.findIndex((l) => /\S.*\s┌─+┐\s*$/.test(l) || /^\s+┌─+┐\s*$/.test(l));
+  if (top < 0) return { left: lines };
+  const col = lines[top].indexOf("┌"), box: string[] = [];
+  let open = true;
+  const left = lines.map((l, i) => {
+    if (i < top) return l;
+    // A wide character in an option label shifts the box on that line, so find its border near col.
+    const at = l.slice(Math.max(0, col - 3)).search(/[┌│└]/);
+    const cut = at >= 0 && l.length > col - 3 ? Math.max(0, col - 3) + at : Math.min(l.length, col);
+    const right = l.slice(cut);
+    if (open && i > top) {
+      if (/^└/.test(right)) open = false;
+      else box.push(right.replace(/^│ ?/, "").replace(/\s*│\s*$/, ""));
+    }
+    return l.slice(0, cut).replace(/\s+$/, "");
+  });
+  return { left, preview: box.join("\n").replace(/\s+$/, "") || undefined };
+}
 
 // Parses the question menu drawn at the bottom of a tab's text, or returns undefined.
 function parseMenu(screen: string): Menu | undefined {
@@ -500,14 +544,8 @@ function parseMenu(screen: string): Menu | undefined {
 
   if (body.some((l) => /^Review your answers$/.test(l.trim()))) {
     if (!body.some((l) => l.startsWith("❯ "))) return;
-    const answers: { question: string; answer: string }[] = [];
-    for (const l of body) {
-      const q = l.match(/^\s*● (.*)$/), a = l.match(/^\s*→ (.*)$/);
-      if (q) answers.push({ question: q[1].trim(), answer: "" });
-      else if (a && answers.length) answers[answers.length - 1].answer = a[1].trim();
-    }
     return {
-      kind: "review", tabs, answers,
+      kind: "review", tabs, answers: parseReview(body),
       unanswered: body.some((l) => /questions are unanswered/.test(l)),
       onSubmit: body.some((l) => /^❯ 1\. Submit answers$/.test(l)),
     };
@@ -517,26 +555,39 @@ function parseMenu(screen: string): Menu | undefined {
   if (footer < 0 || body.slice(footer + 1).some((l) => l.trim())) return; // the menu must be the last thing drawn
   const first = body.findIndex((l) => OPTION_LINE.test(l));
   if (first < 0 || first > footer) return;
-  const question = squash(body.slice(0, first).join(" "));
-  const options: MenuOption[] = [];
-  let cursor = 0, afterType = false;
-  for (const line of body.slice(first, footer)) {
-    if (/^─{20,}$/.test(line)) break; // "Chat about this" sits below this rule
+  const question = squash(body.slice(0, first).map(unGutter).join(" "));
+  const rule = body.findIndex((l, i) => i > first && /^─{20,}$/.test(l)); // "Chat about this" sits below it
+  const { left, preview } = splitPreview(body.slice(first, rule > 0 && rule < footer ? rule : footer));
+  const rows: (MenuOption & { k: number; on: boolean })[] = [];
+  let submitRow = false;
+  for (const line of left) {
     const m = line.match(OPTION_LINE);
     if (m) {
-      const k = Number(m[2]);
-      if (/^Type something/.test(m[4])) { afterType = true; if (m[1] === "❯") cursor = k; continue; }
-      if (afterType || k !== options.length + 1) return;
-      options.push({ label: m[4], ...(m[3] !== undefined && { ticked: m[3] !== " " }) });
-      if (m[1] === "❯") cursor = k;
-    } else if (/^❯\s+(Next|Submit)$/.test(line)) cursor = options.length + 2;
-    else if (!afterType && options.length && /^\s{4,}\S/.test(line)) {
-      const o = options[options.length - 1];
+      if (Number(m[2]) !== rows.length + 1) return;
+      rows.push({ k: rows.length + 1, on: m[1] === "❯", label: m[4], ...(m[3] !== undefined && { ticked: m[3] !== " " }) });
+    } else if (/^(❯|\s)\s+(Next|Submit)$/.test(line)) { submitRow = line.startsWith("❯"); }
+    else if (rows.length && /^\s{4,}\S/.test(line) && !/^\s*Notes: /.test(line)) {
+      const o = rows[rows.length - 1];
       o.description = squash(`${o.description ?? ""} ${line}`);
     }
   }
+  // The "Type something" row is always the last numbered row, except in the preview layout, which has
+  // none and whose footer offers notes. Once text is typed into it, the row shows the text instead of
+  // its placeholder.
+  const freeText = preview === undefined && !/n to add notes/.test(body[footer]) && rows.length > 1;
+  const typeRow = freeText ? rows.pop()! : undefined;
+  let typed: string | undefined;
+  if (typeRow) {
+    const t = squash(`${typeRow.label} ${typeRow.description ?? ""}`);
+    if (!/^Type something\.?$/.test(t)) typed = t;
+  }
+  const cursor = submitRow ? rows.length + 2 : typeRow?.on ? rows.length + 1 : (rows.find((r) => r.on)?.k ?? 0);
+  const options: MenuOption[] = rows.map(({ k, on, ...o }) => (preview !== undefined && on ? { ...o, preview } : o));
   if (!question || !options.length || !cursor) return;
-  return { kind: "question", tabs, question, multi: options.some((o) => o.ticked !== undefined), options, cursor };
+  return {
+    kind: "question", tabs, question, multi: options.some((o) => o.ticked !== undefined), options, cursor,
+    freeText, ...(typed !== undefined && { typed }),
+  };
 }
 
 async function ttyOf(pid: number) {
@@ -609,11 +660,19 @@ async function answerMenu(id: string, b: AnswerBody): Promise<[number, string | 
     if (!choices.every((c) => Number.isInteger(c) && c >= 0 && c < n) || new Set(choices).size !== choices.length)
       return [400, "an option number is out of range"];
     if (text !== undefined && (!text || text.length > 1000)) return [400, "the typed answer must be 1 to 1,000 characters"];
+    if (text !== undefined && (q.multi || !q.freeText)) return [400, "this question takes no typed answer"];
+    // Text already typed into the row is submitted as it stands; other text would be appended to it.
+    const asTyped = text !== undefined && q.typed !== undefined && squash(text) === q.typed;
+    if (text !== undefined && q.typed !== undefined && !asTyped)
+      return [409, "the terminal already has other text typed in \"Type something\"; clear it there first"];
     if (q.multi ? !choices.length || text !== undefined : choices.length + (text !== undefined ? 1 : 0) !== 1)
       return [400, q.multi ? "choose at least one option" : "choose exactly one option or type an answer"];
 
     if (!q.multi) {
-      await term("keys", tty, moves(q.cursor, text !== undefined ? n + 1 : choices[0] + 1) + (text ?? ""));
+      // Sent as a bracketed paste: unmarked, a long text and the write's line feed were read as one paste,
+      // which left the text unsubmitted with the line feed in it. cleanAnswerText removed ESC from the text.
+      await term("keys", tty, moves(q.cursor, text !== undefined ? n + 1 : choices[0] + 1) +
+        (text === undefined || asTyped ? "" : `${PASTE_START}${text}${PASTE_END}`));
       return await settle(q);
     }
     const want = new Set(choices.map((c) => c + 1));
@@ -712,7 +771,7 @@ const CODE_HASH = createHash("sha256")
   .update(existsSync(envPath) ? readFileSync(envPath) : "")
   .digest("hex");
 
-Bun.serve({
+if (import.meta.main) Bun.serve({
   hostname: "127.0.0.1",
   port: PORT,
   async fetch(req) {
@@ -739,4 +798,6 @@ Bun.serve({
     return new Response("not found", { status: 404 });
   },
 });
-console.log(`session board on http://127.0.0.1:${PORT}`);
+if (import.meta.main) console.log(`session board on http://127.0.0.1:${PORT}`);
+
+export { parseMenu };

@@ -1,0 +1,16 @@
+────────────────────────────────────────────────────────────
+←  ☐ Colour  ☐ Size  ✔ Submit  →
+
+Which colour?
+
+  1. Red
+     A warm red colour.
+  2. Blue
+     A cool blue colour.
+❯ 3. A deep forest green, like the colour of pine needles after rain, but slightly muted so it does not clash with the
+     badges
+  
+────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · ctrl+g to edit in VS Code · Esc to cancel

@@ -83,6 +83,8 @@
   .asking .opt input[type=radio], .asking .opt input[type=checkbox] { margin:3px 0 0; flex:none }
   .asking .opt b { font-weight:600 } .asking .opt span { display:block; color:var(--muted); font-size:12px }
   .asking .other { width:100%; margin-top:3px; padding:4px 6px; border:1px solid var(--line); border-radius:5px; background:var(--card); color:var(--ink); font:13px system-ui, sans-serif }
+  .asking .preview { margin:4px 0 0 21px } .asking .preview span { font-size:11px; color:var(--muted) }
+  .asking .preview pre { margin:2px 0 0; padding:6px 8px; border:1px solid var(--line); border-radius:5px; background:var(--card); font:12px/1.35 ui-monospace, Menlo, monospace; white-space:pre; overflow-x:auto }
   .asking .row { display:flex; gap:8px; align-items:center; justify-content:flex-end; margin-top:8px }
   .asking .err { color:var(--ask); font-size:12px; margin-right:auto } .asking .ok { color:var(--muted); font-size:12px; margin-right:auto }
   .asking button { border:1px solid var(--c); background:var(--c); color:#fff; border-radius:5px; padding:3px 12px; font:600 12px system-ui, sans-serif; cursor:pointer }
@@ -343,7 +345,7 @@ function metaHtml(s, inView) {
 // The answer form for the question menu a session is showing, read by the server from its terminal.
 // Built once per menu screen and never re-rendered, so selections, typed text and focus survive
 // refreshes; the next screen (next question or review) replaces it. See design/concepts/question-answering.md.
-const menuKey = s => s.live && s.menu ? JSON.stringify([s.menu.kind, s.menu.question, (s.menu.options || []).map(o => o.label)]) : null;
+const menuKey = s => s.live && s.menu ? JSON.stringify([s.menu.kind, s.menu.question, (s.menu.options || []).map(o => o.label), s.menu.answers]) : null;
 function askHtml(s) {
   const m = s.menu;
   const tabs = m.tabs.length > 1 ? `<div class="qh">${m.tabs.map(t => `${t.done ? "☒" : "☐"} ${esc(t.title)}`).join("  ")}</div>` : "";
@@ -355,8 +357,9 @@ function askHtml(s) {
   return `<h3>Claude is asking</h3>${tabs}<div class="q">
     ${m.multi ? `<div class="qh">choose any</div>` : ""}
     <div>${esc(m.question)}</div>
-    ${m.options.map((o, k) => `<label class="opt"><input type="${type}" name="${name}" value="${k}"${o.ticked ? " checked" : ""}><div><b>${esc(o.label)}</b>${o.description && o.description !== o.label ? `<span>${esc(o.description)}</span>` : ""}</div></label>`).join("")}
-    ${m.multi ? "" : `<label class="opt"><input type="radio" name="${name}" value="text"><div style="flex:1"><b>Type something</b><input class="other" type="text" maxlength="1000" aria-label="Your own answer"></div></label>`}
+    ${m.options.map((o, k) => `<label class="opt"><input type="${type}" name="${name}" value="${k}"${o.ticked ? " checked" : ""}><div><b>${esc(o.label)}</b>${o.description && o.description !== o.label ? `<span>${esc(o.description)}</span>` : ""}</div></label>
+      ${o.preview ? `<div class="preview"><span>Preview shown in the terminal</span><pre>${esc(o.preview)}</pre></div>` : ""}`).join("")}
+    ${m.multi || !m.freeText ? "" : `<label class="opt"><input type="radio" name="${name}" value="text"><div style="flex:1"><b>Type something</b><input class="other" type="text" maxlength="1000" aria-label="Your own answer" value="${esc(m.typed || "")}"></div></label>`}
   </div><div class="row"><span class="err"></span><button class="answer-send" disabled>${m.tabs.length > 1 ? "Answer" : "Send answer"}</button></div>`;
 }
 function readAnswer(form) {
