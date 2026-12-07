@@ -6,10 +6,10 @@
 <title>Session board</title>
 <style>
   :root { --bg:#f6f6f4; --card:#fff; --col:#ececea; --ink:#1d1d1b; --muted:#6b6b66; --line:#dcdcd6;
-          --ask:#b4530a; --work:#1f6feb; --idle:#6b6b66; --closed:#9a9a94; }
+          --ask:#b4530a; --work:#1f6feb; --idle:#6b6b66; --closed:#9a9a94; --warn:#a87900; --crit:#c62828; }
   @media (prefers-color-scheme: dark) {
     :root { --bg:#151514; --card:#232321; --col:#1b1b1a; --ink:#ececea; --muted:#a0a09a; --line:#33332f;
-            --ask:#f0a050; --work:#6aa6ff; --idle:#a0a09a; --closed:#77776f; }
+            --ask:#f0a050; --work:#6aa6ff; --idle:#a0a09a; --closed:#77776f; --warn:#e6c04a; --crit:#ff6b6b; }
   }
   * { box-sizing:border-box }
   [hidden] { display:none !important }
@@ -132,6 +132,25 @@
     #view { width:100vw; height:100vh; height:100dvh; max-height:none; margin:0; border:0; border-radius:0 }
     #view .vhead { border-radius:0 }
   }
+  /* Usage meter: the plan's five-hour and weekly limits. See design/concepts/usage-limits.md. */
+  #usage { display:flex; gap:14px; align-items:center; align-self:center }
+  #usage.stale { opacity:.5 }
+  .meter { --m:var(--work); position:relative; display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); outline:none; cursor:help; white-space:nowrap }
+  .meter.warn { --m:var(--warn) } .meter.crit { --m:var(--crit) }
+  .meter .ml { font-weight:600 }
+  .meter .bar { width:64px; height:6px; border-radius:3px; background:var(--line); overflow:hidden }
+  .meter .bar i { display:block; height:100%; background:var(--m) }
+  .meter .mv { color:var(--m); font-weight:600; font-variant-numeric:tabular-nums }
+  .meter .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0) }
+  .meter .mtip { display:none; position:absolute; top:100%; right:0; z-index:6; margin-top:6px; padding:6px 10px; border-radius:6px; white-space:nowrap;
+         background:var(--ink); color:var(--bg); font:400 12px/1.4 -apple-system, system-ui, sans-serif; box-shadow:0 4px 14px rgba(0,0,0,.25) }
+  .meter:hover .mtip, .meter:focus .mtip { display:block }
+  @media (max-width:720px) {
+    #usage { gap:10px }
+    .meter { display:inline-grid; grid-template-columns:auto auto; gap:1px 4px; font-size:11px }
+    .meter .bar { grid-column:1 / 3; grid-row:2; width:auto; height:3px }
+    .meter .rs { display:none }
+  }
   header .new { font:600 12px system-ui, sans-serif; border:1px solid var(--work); background:transparent; color:var(--work); border-radius:5px; padding:3px 10px; cursor:pointer }
   #newForm { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:8px 16px; border-bottom:1px solid var(--line); flex:none }
   #newForm select { padding:5px 6px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--ink); font:13px system-ui, sans-serif; max-width:260px }
@@ -148,6 +167,7 @@
   <h1>Session board</h1>
   <button id="newBtn" class="new" title="Start claude in a new Terminal tab">new session</button>
   <span id="counts" class="muted"></span>
+  <span id="usage" hidden></span>
   <input id="q" type="search" placeholder="Filter by name, repo, ticket, text" autocomplete="off">
   <label class="muted"><input type="checkbox" id="showClosed"> show recently closed</label>
   <label class="muted"><input type="checkbox" id="mdOn" checked> formatted replies</label>
@@ -290,6 +310,37 @@ const replyHtml = s => mdOn ? `<div class="reply md">${md(replyTail(s))}</div>` 
 const replyFullHtml = s => { s = s.replace(/\r\n?/g, "\n").trim(); return mdOn ? `<div class="reply md">${md(s)}</div>` : `<pre class="reply">${esc(s)}</pre>`; };
 const isLong = s => s.replace(/\r\n?/g, "\n").trim().length > 3000;
 
+// The plan's usage limits, drawn in the header. See design/concepts/dashboard-ui.md criteria 8a to 8f.
+const STALE_MS = 30 * 60_000;
+function resetText(t) {
+  const d = new Date(t), now = new Date();
+  const hm = d.toLocaleTimeString("en-AU", { hour:"2-digit", minute:"2-digit", hour12:false });
+  return d.toDateString() === now.toDateString() ? hm : when(t);
+}
+function meterHtml(label, name, w, capturedAt, stale) {
+  const reset = w.resetsAt && new Date(w.resetsAt) <= Date.now();
+  const p = reset ? 0 : Math.round(w.percent);
+  const level = reset ? "" : p >= 90 ? "crit" : p >= 75 ? "warn" : "";
+  const resets = w.resetsAt ? (reset ? "window has reset" : `resets ${esc(resetText(w.resetsAt))}`) : "reset time unknown";
+  return `<span class="meter ${level}" tabindex="0" aria-label="${esc(name)} usage">`
+    + `<span class="ml">${label}</span><span class="bar"><i style="width:${p}%"></i></span>`
+    + `<span class="mv">${reset ? "reset" : p + "%"}</span>`
+    + (level ? `<span class="sr"> ${level === "crit" ? "critical" : "warning"}</span>` : "")
+    + (w.resetsAt && !reset ? `<span class="rs">resets ${esc(resetText(w.resetsAt))}</span>` : "")
+    + `<span class="mtip">${esc(name)}: ${resets} · as of ${agoTag(capturedAt)}${stale ? ", no session has reported since" : ""}</span></span>`;
+}
+let usageHtml = "";
+function renderUsage() {
+  const el = document.getElementById("usage"), u = data.usage;
+  const stale = !!u && Date.now() - new Date(u.capturedAt) > STALE_MS;
+  const html = !u ? "" : [u.fiveHour && meterHtml("5h", "5-hour limit", u.fiveHour, u.capturedAt, stale),
+    u.sevenDay && meterHtml("7d", "weekly limit", u.sevenDay, u.capturedAt, stale)].filter(Boolean).join("");
+  el.hidden = !html;
+  el.classList.toggle("stale", stale);
+  el.title = stale ? "No session has reported usage for over 30 minutes" : "";
+  if (html !== usageHtml) { el.innerHTML = html; usageHtml = html; }
+  fillAges(el);
+}
 const when = t => t ? new Date(t).toLocaleString("en-AU", { day:"2-digit", month:"2-digit", year:"numeric", hour:"2-digit", minute:"2-digit", hour12:false }).replace(/\//g,"-").replace(",", "") : "";
 
 let data = { live:[], closed:[] };
@@ -450,6 +501,7 @@ function render() {
 
   if (hintCard) cards.get(hintCard)?.el.querySelector(".title.hint")?.focus({ preventScroll:true });
   renderView();
+  renderUsage();
   fillAges();
 
   const count = k => data.live.filter(s => s.attention === k).length;
