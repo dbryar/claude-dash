@@ -43,6 +43,25 @@ function pct(w: any): number | undefined {
   return typeof v === "number" && Number.isFinite(v) ? v : undefined;
 }
 
+// The reset time in Unix seconds, from a number or an ISO 8601 string; 0 when unknown.
+function resetsAt(w: any): number {
+  const r = w?.resets_at;
+  if (typeof r === "number" && Number.isFinite(r)) return r;
+  if (typeof r === "string") { const ms = Date.parse(r); if (Number.isFinite(ms)) return ms / 1000; }
+  return 0;
+}
+
+// Of two reports of one window, the newer: a later reset is a later window, and within
+// one window the percentage only rises. An idle session reports the figures of its own
+// last request, which can be hours old, so arrival order says nothing about age.
+function newer(a: any, b: any): any {
+  if (!a || pct(a) === undefined) return pct(b) === undefined ? undefined : b;
+  if (!b || pct(b) === undefined) return a;
+  const ra = resetsAt(a), rb = resetsAt(b);
+  if (ra !== rb) return rb > ra ? b : a;
+  return (pct(b) as number) > (pct(a) as number) ? b : a;
+}
+
 function main() {
   let input: any;
   try { input = JSON.parse(readFileSync(0, "utf8")); } catch { return; }
@@ -51,9 +70,11 @@ function main() {
 
   // Track this session's status, so a turn that has just finished can be seen.
   let finishedTurn = false;
+  let busy = false;
   if (sessionId) {
     const status = registryStatus(sessionId);
     if (status) {
+      busy = status === "busy";
       const seen: Record<string, { status: string; at: number }> = readJson(SEEN) ?? {};
       const before = seen[sessionId]?.status;
       finishedTurn = before === "busy" && (status === "idle" || status === "waiting" || status === "shell");
@@ -66,18 +87,21 @@ function main() {
   }
 
   if (!rl || typeof rl !== "object") return;
-  const next = { five_hour: rl.five_hour ?? undefined, seven_day: rl.seven_day ?? undefined };
-  if (!next.five_hour && !next.seven_day) return;
+  if (pct(rl.five_hour) === undefined && pct(rl.seven_day) === undefined) return;
 
   const prev = readJson(SNAPSHOT);
-  const changed = !prev
+  const next = { five_hour: newer(prev?.five_hour, rl.five_hour), seven_day: newer(prev?.seven_day, rl.seven_day) };
+  const improved = !prev
     || JSON.stringify(prev.five_hour) !== JSON.stringify(next.five_hour)
     || JSON.stringify(prev.seven_day) !== JSON.stringify(next.seven_day);
   // Near the limit, in the new figures or the saved ones, every change is written, including the drop at a reset.
   const nearLimit = Math.max(pct(next.five_hour) ?? 0, pct(next.seven_day) ?? 0, pct(prev?.five_hour) ?? 0, pct(prev?.seven_day) ?? 0) >= NEAR_LIMIT;
   const old = !(typeof prev?.capturedAt === "number") || Date.now() - prev.capturedAt >= MAX_AGE_MS;
+  // Only a session that is working, or has just finished, holds current figures, so only
+  // it may refresh the snapshot's age without changing a figure.
+  const current = busy || finishedTurn;
 
-  if (!prev || (nearLimit && changed) || old || finishedTurn) {
+  if (!prev || (improved && (nearLimit || finishedTurn || old)) || (current && old)) {
     writeAtomic(SNAPSHOT, { capturedAt: Date.now(), ...next });
   }
 }
