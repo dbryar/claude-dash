@@ -137,6 +137,8 @@ The code is built against the design in [`design/`](design/README.md): one file 
 
 ## Limitations
 
+These are the edges of what it does today, not decisions to leave them there. The project is open and built in the open, so if one of these gets in your way, a pull request is welcome. Supporting iTerm2 and tmux sessions, for example, would make the board useful to a lot more people. Start with the concept in [`design/`](design/README.md) that the change touches, as described under [Design](#design).
+
 - "Waiting on you" is partly a guess. A question with options and most dialogs are reported by Claude Code itself, but for an idle session it means the last paragraph of the last reply contains a question or one of a short list of English request phrases. A reply that asks for something in other words shows as idle. Some permission prompts still show as working.
 - Replies, answers, marking and closing work only for sessions running in macOS Terminal. Sessions in iTerm2, tmux or an editor's terminal are shown, but the board refuses to send to them and says so.
 - A reply is added to anything already typed, but not sent, in that tab's input box.
