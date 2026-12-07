@@ -137,7 +137,7 @@ The code is built against the design in [`design/`](design/README.md): one file 
 
 ## Limitations
 
-These are the edges of what it does today, not decisions to leave them there. The project is open and built in the open, so if one of these gets in your way, a pull request is welcome. Supporting iTerm2 and tmux sessions, for example, would make the board useful to a lot more people. Start with the concept in [`design/`](design/README.md) that the change touches, as described under [Design](#design).
+These are the edges of what it does today, not decisions to leave them there. claude-dash is open source under the Apache License 2.0, so if one of these gets in your way, a pull request is welcome. Supporting iTerm2 and tmux sessions, for example, would make the board useful to a lot more people. Start with the concept in [`design/`](design/README.md) that the change touches, as described under [Design](#design).
 
 - "Waiting on you" is partly a guess. A question with options and most dialogs are reported by Claude Code itself, but for an idle session it means the last paragraph of the last reply contains a question or one of a short list of English request phrases. A reply that asks for something in other words shows as idle. Some permission prompts still show as working.
 - Replies, answers, marking and closing work only for sessions running in macOS Terminal. Sessions in iTerm2, tmux or an editor's terminal are shown, but the board refuses to send to them and says so.
@@ -147,3 +147,7 @@ These are the edges of what it does today, not decisions to leave them there. Th
 - The usage meters are only as fresh as the last running session's status line, and show the five-hour and weekly limits only, not per-model limits or usage-credit spend.
 - The server reads each transcript in full and caches it until the file changes, so very long sessions slow the first load.
 - The install only works on macOS, because it uses launchd. The server itself runs anywhere Bun does.
+
+## License
+
+Copyright 2026 Daniel Bryar. Licensed under the [Apache License, Version 2.0](LICENSE).
