@@ -17,6 +17,7 @@ Serve the dashboard and its data to a browser on the same machine, accept prompt
 **Does not own:**
 
 - The session data, assembled by [Session discovery](session-discovery.md).
+- The usage figures, read by [Usage limits](usage-limits.md).
 - Sending a prompt, done by [Prompt delivery](prompt-delivery.md).
 - Closing a session, done by [Session closing](session-closing.md).
 - Starting a session, done by [Session starting](session-starting.md).
@@ -33,6 +34,7 @@ Serve the dashboard and its data to a browser on the same machine, accept prompt
 | [Question answering](question-answering.md) | Adds the on-screen menu to waiting sessions; passes one page's answer, maps the outcome to a status code | `implemented` |
 | [Session closing](session-closing.md) | Passes the session id and confirmation, maps the outcome to a status code | `implemented` |
 | [Session starting](session-starting.md) | Passes the directory, maps the outcome to a status code | `implemented` |
+| [Usage limits](usage-limits.md) | Reads the usage snapshot on each `/api/sessions` request | `implemented` |
 | [Watchdog](watchdog.md) | Answers `/healthz` | `implemented` |
 | [Configuration](configuration.md) | Reads the port | `implemented` |
 
@@ -48,7 +50,7 @@ Serve the dashboard and its data to a browser on the same machine, accept prompt
 
 1. The server listens on `127.0.0.1` only, on the configured port.
 2. `GET /` returns `index.html` as `text/html; charset=utf-8`.
-3. `GET /api/sessions` returns JSON with `generatedAt`, `live`, `closed` and `permissionMode`, the configured default for starting sessions. Each live session carries its `mark` once [Tab marking](tab-marking.md) has given it one.
+3. `GET /api/sessions` returns JSON with `generatedAt`, `live`, `closed` and `permissionMode`, the configured default for starting sessions. Each live session carries its `mark` once [Tab marking](tab-marking.md) has given it one. The response also carries `usage`, the plan's usage limits or null ([Usage limits](usage-limits.md) criteria 5 and 6).
 4. `GET /healthz` returns JSON with `ok: true`, `pid`, `startedAt` and `codeHash`.
 5. `codeHash` equals the SHA-256 of the bytes of `server.ts`, `index.html` and `.env` (if present), concatenated in that order, as they were when the process started.
 6. `POST /api/sessions/<id>/prompt` with JSON `{"text": "..."}` hands the text to [Prompt delivery](prompt-delivery.md) and returns `{"ok": true}` on success, or `{"ok": false, "error": "<reason>"}` with the status codes listed under design decisions.

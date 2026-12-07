@@ -10,7 +10,7 @@ Show every session on one page, ordered by what needs you, so you can find the t
 
 **Owns:**
 
-- `index.html`: layout, columns, filtering, refresh, view state, the copy-resume action, the reply composer, the close button, the open button that shows a card in the [Session view](session-view.md), and the new-session form.
+- `index.html`: layout, columns, filtering, refresh, view state, the copy-resume action, the reply composer, the close button, the open button that shows a card in the [Session view](session-view.md), the new-session form, and the usage meter in the header.
 - How times and dates are displayed.
 
 **Does not own:**
@@ -27,6 +27,7 @@ Show every session on one page, ordered by what needs you, so you can find the t
 | [HTTP API](http-api.md) | Posts a reply to `/api/sessions/<id>/prompt` | `implemented` |
 | [HTTP API](http-api.md) | Posts a close to `/api/sessions/<id>/close` | `implemented` |
 | [HTTP API](http-api.md) | Posts a directory to `/api/sessions/new` | `implemented` |
+| [HTTP API](http-api.md) | Draws the `usage` field of `/api/sessions` as the header's usage meter ([Usage limits](usage-limits.md)) | `implemented` |
 | [Session view](session-view.md) | Opens it for a card; passes it the current session on every refresh; lends it the card's composer and question form | `implemented` |
 
 ## Design decisions
@@ -57,6 +58,12 @@ Show every session on one page, ordered by what needs you, so you can find the t
 7. Given a card's content has not changed, when the data refreshes, then its content is not re-rendered, so text selected in it stays selected. A change in a relative time alone is not a content change: the time's text is updated in place and nothing else in the card is touched.
 7a. Given text is selected in a card, when the data refreshes with changed content for that card, then the card is not re-rendered while the selection remains. On the first refresh after the selection is cleared, the card shows the current content.
 8. The header shows counts of open sessions by label and the time of the last refresh.
+8a. Given `usage` has a window, then the header shows a meter for it, five-hour first and then seven-day, each labelled "5h" or "7d" with a bar filled to `percent` and the whole percentage as a number. Below 75 % the bar is the working colour, from 75 % it is amber (warning), and from 90 % it is red (critical). On a wide screen the reset time follows ("resets 15:10"). The colour is also given as text to screen readers ("warning", "critical").
+8b. Hovering, focusing or tapping a meter shows when its window resets (`resetsAt` as a local time, with the date when it is not today) and how old the snapshot is ("as of 4 min ago").
+8c. Given a window's `resetsAt` has passed, then its meter shows "reset" in place of the percentage, with an empty bar, until a newer snapshot arrives.
+8d. Given the snapshot is more than 30 minutes old, then the meters are dimmed and the hint says no session has reported since.
+8e. Given `usage` is null, then no meter is shown and the header takes no space for it.
+8f. At 720 px and narrower, the meters stay in the header on one line, each as its label and percentage over a thin bar, without the reset time.
 9. Typing in the filter box shows only cards whose name, repository, title, away summary, last prompt, tickets or first prompt contain the text, case-insensitively.
 10. Clicking "copy resume" copies `claude --resume <session id>` to the clipboard.
 11. The page refreshes data every 5 seconds without reloading; when the server is unreachable, the header says so.
@@ -81,6 +88,7 @@ Show every session on one page, ordered by what needs you, so you can find the t
 ## Known implementation gaps
 
 - No automated tests cover these criteria yet. Criteria 14 to 20 were checked by hand on the Android emulator on 16-11-2026, and 21 to 25 on 18-11-2026. Criteria 7 and 7a were checked on 30-11-2026 in headless Chrome against the live server at 1,280 px: across two refreshes, an idle session's open view kept its scroll position, its selected text and its DOM nodes while its age text updated in place, and a working session's view kept its selection. The other half of 7a (a held change appearing once the selection clears) was not exercised, because the working session's reply did not change during the run.
+- Criteria 8a to 8f were checked on 07-12-2026 in Chrome on the Android emulator: on a Pixel Tablet AVD (1,280 px) with the real snapshot, and on the phone AVD (412 px). The warning, critical, reset, stale and no-data states were produced by setting the page's data over the DevTools protocol.
 - The Markdown renderer covers the constructs in criterion 22 only. Images, footnotes, HTML blocks, reference-style links and table column alignment are shown as text or ignored.
 
 ## Change history

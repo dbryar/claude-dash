@@ -298,7 +298,29 @@ function collect() {
     }
   }
   closed.sort((a, b) => (b.lastAt ?? "").localeCompare(a.lastAt ?? ""));
-  return { generatedAt: new Date().toISOString(), live, closed, permissionMode: PERMISSION_MODE };
+  return { generatedAt: new Date().toISOString(), live, closed, permissionMode: PERMISSION_MODE, usage: readUsage() };
+}
+
+// Usage limits (design/concepts/usage-limits.md): the snapshot statusline.ts writes.
+const USAGE_SNAPSHOT = join(HOME, "Library", "Caches", "session-board", "usage.json");
+
+function usageWindow(w: any): { percent: number; resetsAt?: string } | undefined {
+  const v = w?.used_percentage ?? w?.utilization;
+  if (typeof v !== "number" || !Number.isFinite(v)) return undefined;
+  const r = w.resets_at;
+  const at = typeof r === "number" ? new Date(r * 1000) : typeof r === "string" ? new Date(r) : undefined;
+  const out: { percent: number; resetsAt?: string } = { percent: Math.min(100, Math.max(0, v)) };
+  if (at && !isNaN(at.getTime())) out.resetsAt = at.toISOString();
+  return out;
+}
+
+function readUsage() {
+  let snap: any;
+  try { snap = JSON.parse(readFileSync(USAGE_SNAPSHOT, "utf8")); } catch { return null; }
+  const fiveHour = usageWindow(snap?.five_hour);
+  const sevenDay = usageWindow(snap?.seven_day);
+  if (!fiveHour && !sevenDay || typeof snap.capturedAt !== "number") return null;
+  return { capturedAt: new Date(snap.capturedAt).toISOString(), ...(fiveHour && { fiveHour }), ...(sevenDay && { sevenDay }) };
 }
 
 // ---- Tab marking (design/concepts/tab-marking.md) ----

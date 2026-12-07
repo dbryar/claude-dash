@@ -26,6 +26,8 @@ When Claude asks a question with options, the card shows the question as it appe
 
 Each open card also has a **×** in its top-right corner. It stops that session's Claude process, and anything it started, and closes its Terminal tab. An idle session closes straight away; one that is waiting on you or still working asks first. The conversation isn't lost: the session moves to the closed column, where **copy resume** brings it back.
 
+The header shows how much of your plan's five-hour and weekly usage limits you have used, with when each resets. The figures come from Claude Code's status line: `statusline.ts` saves them for the board and prints nothing, and it makes no request of its own. Claude Code reads them from its normal API replies. They update while any session is running, and dim after 30 minutes with no session.
+
 To start a new session, press **new session** in the header, choose a directory (it suggests the ones your sessions run in, and remembers the last one) and press **Start**. The dashboard opens a new tab behind the frontmost Terminal tab and runs `claude` there. To bring back a closed session, press **resume** on its card, or pick it in the form's session list; it resumes in the directory it ran in.
 
 The form's permissions list sets how the session runs: **Auto** (`--permission-mode auto`), **Skip all prompts** (`--dangerously-skip-permissions`) or **Ask for each tool** (Claude Code's own default). It starts at `SESSION_BOARD_PERMISSION_MODE` (`auto` when unset) and then remembers your last choice.
@@ -77,7 +79,7 @@ The first reply you send makes macOS ask whether `bun` may control Terminal. All
 
 **new session** opens a tab without any further permission when System Settings > Desktop & Dock > "Prefer tabs when opening documents" is set to Always. Otherwise it presses Cmd-T in Terminal, which needs `bun` to be allowed under System Settings > Privacy & Security > Accessibility; without that it opens a new window instead and says so.
 
-`install.sh` copies `.env.example` to `.env` if you haven't made one. It fills your paths into the two templates in `launchd/`, writes them to `~/Library/LaunchAgents`, and loads them. Run it again after moving the folder or changing the templates. macOS will show a "Background Items Added" notice the first time.
+`install.sh` copies `.env.example` to `.env` if you haven't made one. It fills your paths into the two templates in `launchd/`, writes them to `~/Library/LaunchAgents`, and loads them. It also sets `statusLine` in `~/.claude/settings.json` to run `statusline.ts` every 60 seconds, unless you already have a status line, in which case it leaves yours alone and prints how to add `statusline.ts` to it. `--uninstall` removes the entry only if it is this project's. Run it again after moving the folder or changing the templates. macOS will show a "Background Items Added" notice the first time.
 
 The clone can live anywhere. `~/.claude/tools/session-board` is only a suggestion.
 

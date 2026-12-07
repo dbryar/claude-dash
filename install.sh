@@ -3,6 +3,8 @@
 # built from the templates in launchd/:
 #   local.session-board           the server, restarted by launchd whenever it exits
 #   local.session-board.watchdog  health and code-change checks (watchdog.sh)
+# It also registers statusline.ts as Claude Code's status line, when no other one is set,
+# so the board can show the plan's usage limits (design/concepts/usage-limits.md).
 # Uninstall: ./install.sh --uninstall
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -11,13 +13,45 @@ LOGS="$HOME/Library/Logs/session-board"
 DOMAIN="gui/$(id -u)"
 LABELS=(local.session-board local.session-board.watchdog)
 
+BUN="$(command -v bun || true)"
+
+# Adds (install) or removes (uninstall) the statusLine entry in ~/.claude/settings.json,
+# touching it only when it is absent or is this project's own command.
+status_line() {
+  [ -n "$BUN" ] || { echo "bun not found; status line not changed"; return 0; }
+  "$BUN" -e '
+    const [mode, bun, script] = process.argv.slice(1);
+    const fs = require("node:fs"), path = require("node:path"), os = require("node:os");
+    const file = path.join(os.homedir(), ".claude", "settings.json");
+    let settings = {};
+    if (fs.existsSync(file)) {
+      try { settings = JSON.parse(fs.readFileSync(file, "utf8")); }
+      catch { console.log(`${file} is not valid JSON; status line not changed`); process.exit(0); }
+    }
+    const current = settings.statusLine;
+    const ours = !current || /\/statusline\.ts"?\s*$/.test(String(current.command ?? ""));
+    const q = (s) => JSON.stringify(s);
+    if (!ours) {
+      if (mode === "install") console.log(`statusLine is already set, so it was left as it is. For the usage meter, have that command also pass its stdin to: ${q(bun)} ${q(script)} (it prints nothing), e.g. tee >(${q(bun)} ${q(script)}) | <your command>`);
+      process.exit(0);
+    }
+    if (mode === "install") settings.statusLine = { type: "command", command: `${q(bun)} ${q(script)}`, refreshInterval: 60 };
+    else if (current) delete settings.statusLine;
+    else process.exit(0);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(settings, null, 2) + "\n");
+    fs.renameSync(tmp, file);
+    console.log(mode === "install" ? "status line registered for the usage meter" : "status line removed");
+  ' "$1" "$BUN" "$DIR/statusline.ts"
+}
+
 for label in "${LABELS[@]}"; do
   launchctl bootout "$DOMAIN/$label" 2>/dev/null || true
   rm -f "$AGENTS/$label.plist"
 done
-if [ "${1:-}" = "--uninstall" ]; then echo "uninstalled"; exit 0; fi
+if [ "${1:-}" = "--uninstall" ]; then status_line uninstall; echo "uninstalled"; exit 0; fi
 
-BUN="$(command -v bun || true)"
 if [ -z "$BUN" ]; then echo "bun not found on PATH (https://bun.sh)" >&2; exit 1; fi
 if [ ! -f "$DIR/.env" ]; then
   cp "$DIR/.env.example" "$DIR/.env"
@@ -35,6 +69,8 @@ for label in "${LABELS[@]}"; do
   plutil -lint -s "$AGENTS/$label.plist"
   launchctl bootstrap "$DOMAIN" "$AGENTS/$label.plist"
 done
+
+status_line install
 
 PORT="$(sed -n 's/^SESSION_BOARD_PORT=//p' "$DIR/.env" | tail -1)"
 echo "installed: http://127.0.0.1:${PORT:-7377}  logs: $LOGS"

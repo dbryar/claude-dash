@@ -27,6 +27,7 @@ This folder is the design that the code is built against. Code is generated from
 | Session starting | [`concepts/session-starting.md`](concepts/session-starting.md) | Starts a new session, or resumes a closed one, in a new Terminal tab and a chosen permission mode |
 | Service supervision | [`concepts/service-supervision.md`](concepts/service-supervision.md) | Runs the server as a per-user LaunchAgent that restarts on exit |
 | Tab marking | [`concepts/tab-marking.md`](concepts/tab-marking.md) | Gives each live session a coloured marker, shown on its card and at the start of its Terminal tab's title |
+| Usage limits | [`concepts/usage-limits.md`](concepts/usage-limits.md) | Captures the plan's five-hour and weekly usage from Claude Code's status line, for a meter in the header |
 | Watchdog | [`concepts/watchdog.md`](concepts/watchdog.md) | Restarts the server when it hangs or when its code or settings change |
 
 ## Coordination map
@@ -45,6 +46,7 @@ flowchart LR
     view["Session view"]
     supervision["Service supervision"]
     watchdog["Watchdog"]
+    usage["Usage limits"]
     marking["Tab marking"]
     delivery["Prompt delivery"]
     closing["Session closing"]
@@ -94,6 +96,9 @@ flowchart LR
     launchd -.->|"starts and restarts"| api
     launchd -.->|"runs every 30 s and on file change"| watchdog
     watchdog -->|"reads /healthz, compares code hash"| api
+    cc -.->|"runs statusline.ts with rate_limits on stdin"| usage
+    api -->|"reads the usage snapshot"| usage
+    supervision -.->|"registers statusLine in ~/.claude/settings.json"| cc
     watchdog -.->|"launchctl kickstart -k"| launchd
 ```
 
@@ -104,6 +109,7 @@ Dotted edges cross the boundary of this repository.
 | Concept | Owner | Why this project depends on it |
 | --- | --- | --- |
 | Session registry (`~/.claude/sessions/<pid>.json`) | Claude Code (internal, undocumented) | The only source of which sessions are running and whether each is idle or busy |
+| Status-line input (`rate_limits`) and the `statusLine` setting | Claude Code (`statusLine` is a documented setting; the `rate_limits` field names are not stable) | The only local source of the plan's five-hour and weekly usage |
 | Session transcripts (`~/.claude/projects/*/<session id>.jsonl`) | Claude Code (internal, undocumented) | The source of titles, away summaries, prompts and cost |
 | LaunchAgents | macOS launchd | Starts, restarts and schedules the two processes |
 | Terminal scripting | macOS Terminal | Typing a prompt into a session's tab, reading it and pressing keys to answer a question, and starting a session in a new tab; needs your permission for the server to control Terminal |

@@ -18,6 +18,7 @@ Keep the dashboard running for the logged-in user without a terminal tab of its 
 
 - Detecting a hung server or changed code, owned by [Watchdog](watchdog.md).
 - Settings, owned by [Configuration](configuration.md).
+- What the status-line entry in `~/.claude/settings.json` is and when it may be changed, owned by [Usage limits](usage-limits.md). `install.sh` only carries it out.
 
 ## Interactions
 
@@ -26,6 +27,7 @@ Keep the dashboard running for the logged-in user without a terminal tab of its 
 | macOS launchd (external) | Bootstraps and boots out `local.session-board` and `local.session-board.watchdog` in the user's GUI domain | `implemented` |
 | [HTTP API](http-api.md) | launchd runs `bun server.ts` with the repository as working directory | `implemented` |
 | [Watchdog](watchdog.md) | Installs its agent with a 30-second interval and watched paths | `implemented` |
+| [Usage limits](usage-limits.md) | Registers the status-line command on install and removes it on uninstall | `implemented` |
 | [Configuration](configuration.md) | Creates `.env` from `.env.example` when missing | `implemented` |
 
 ## Design decisions
@@ -44,6 +46,7 @@ Keep the dashboard running for the logged-in user without a terminal tab of its 
 6. Given the server process is killed, then launchd starts it again within about 10 seconds.
 7. Running `install.sh --uninstall` unloads both agents and deletes both plists.
 8. Server and watchdog output go to `~/Library/Logs/session-board/`.
+9. `install.sh` and `install.sh --uninstall` update the status-line entry as [Usage limits](usage-limits.md) criteria 7 to 10 require.
 
 ## Known implementation gaps
 
