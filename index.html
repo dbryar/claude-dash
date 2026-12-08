@@ -452,8 +452,12 @@ function cardFor(s) {
     entry.ask.innerHTML = key ? askHtml(s) : "";
     if (key) { entry.menu = s.menu; updateAnswerButton(entry.ask); }
   }
-  entry.ask.hidden = !entry.askFor;
-  entry.composer.hidden = !(canReply(s) && openComposers.has(s.sessionId));
+  // While the view is open, its composer and question form are in the view, which decides their
+  // visibility. Hiding them here, even for a moment, lets the view's body grow and lose its scroll.
+  if (view.id !== s.sessionId) {
+    entry.ask.hidden = !entry.askFor;
+    entry.composer.hidden = !(canReply(s) && openComposers.has(s.sessionId));
+  }
   return entry.el;
 }
 
@@ -470,6 +474,7 @@ function render() {
   // A tapped title shows its away summary while it has focus; keep that across a re-render.
   const hintCard = active?.matches?.(".title.hint") ? active.closest(".card")?.dataset.id : null;
   const replyScroll = new Map();
+  const viewTop = view.id ? vBody.scrollTop : null;
   for (const [id, { el }] of cards) { const pre = el.querySelector("details[open] .reply"); if (pre) replyScroll.set(id, pre.scrollTop); }
 
   for (const c of COLUMNS) {
@@ -501,6 +506,7 @@ function render() {
 
   if (hintCard) cards.get(hintCard)?.el.querySelector(".title.hint")?.focus({ preventScroll:true });
   renderView();
+  if (viewTop !== null && vBody.scrollTop !== viewTop) vBody.scrollTop = viewTop;
   renderUsage();
   fillAges();
 
