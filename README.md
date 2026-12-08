@@ -88,7 +88,7 @@ Both agents run as you, only while you're logged in. There is no system-wide dae
 ## Install
 
 ```sh
-git clone git@github.com:dbryar/claude-dash.git ~/.claude/tools/session-board
+git clone git@github.com:nexustech-au/claude-dash.git ~/.claude/tools/session-board
 cd ~/.claude/tools/session-board
 cp .env.example .env    # then edit .env
 ./install.sh
