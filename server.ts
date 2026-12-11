@@ -255,6 +255,24 @@ function asksYou(text?: string) {
   return QUESTION_RE.test(p) || REQUEST_RE.test(p);
 }
 
+// Claude Code versions the board is checked against (design/README.md, "Supported Claude Code
+// versions"). `min` is the oldest version the board is verified on and `tested` the newest; questions
+// are answered from `questions`, the first version whose registry says a session is waiting on one.
+// A newer version than `tested` is not refused: the board reads it as the newest layout it knows, and
+// says so on the card, because Claude Code updates itself and refusing would leave sessions blind.
+export const SUPPORTED = { min: "2.1.220", questions: "2.1.327", tested: "2.1.345" } as const;
+export function cmpVersion(a: string, b: string) {
+  const x = a.split(".").map(Number), y = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
+  return 0;
+}
+// "older" or "newer" when outside the supported range, undefined inside it or when unknown.
+export function support(version: unknown): "older" | "newer" | undefined {
+  if (typeof version !== "string" || !/^\d+(\.\d+)*$/.test(version)) return;
+  if (cmpVersion(version, SUPPORTED.min) < 0) return "older";
+  if (cmpVersion(version, SUPPORTED.tested) > 0) return "newer";
+}
+
 function collect() {
   const live: any[] = [];
   const liveIds = new Set<string>();
@@ -271,6 +289,7 @@ function collect() {
       // Owned by prompt delivery, not inferred from the label. See design/concepts/prompt-delivery.md.
       canReply: AT_PROMPT.has(s.status),
       mark: marks.get(s.sessionId),
+      ...(typeof s.version === "string" && { version: s.version, support: support(s.version) }),
       ...d,
     });
   }
@@ -850,6 +869,9 @@ if (import.meta.main) Bun.serve({
         const raw = entries.find((e) => e.sessionId === s.sessionId);
         const menu = raw && await menuFor(raw);
         if (menu) s.menu = menu;
+        // Waiting on a question the board could not read: the card says to answer it in the terminal
+        // rather than showing nothing (question-answering criterion 1c).
+        else if (raw?.status === "waiting" && raw.waitingFor === "input needed") s.menuUnread = true;
       }));
       return Response.json(data);
     }

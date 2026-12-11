@@ -127,3 +127,21 @@ Where a version has been observed to differ, the concept records it rather than 
 | The process name is rewritten: a background job reports `claude bg-spare`, and `ps -o ucomm=` reports the version string | 2.1.220, 2.1.325 | [Session discovery](concepts/session-discovery.md) | Session identity is checked against `procStart`, never the process name |
 | One transcript can hold records from several versions when a session is resumed across an upgrade | 2.1.220 + 2.1.325 | [Transcript digest](concepts/transcript-digest.md) | A record's presence is a property of the record, not of the installed version |
 | The question menu is redrawn: an `Ask` tab bar instead of `☐`/`☒`, a two-space indent, "Type something else", no "Chat about this", a `↑/↓ to navigate` footer, and a review of `Header:  answer` lines | up to 2.1.337; 2.1.339 and later (seen on 2.1.345) | [Question answering](concepts/question-answering.md) | Both layouts are read |
+| A named session draws its name in a rule under the question menu | 2.1.337 | [Question answering](concepts/question-answering.md) | The rule is skipped |
+
+### Supported Claude Code versions
+
+Sessions live for weeks and Claude Code updates itself, so the board always has sessions on many versions at once: on 11-12-2026, ten live sessions ran nine versions from 2.1.220 to 2.1.340, with 2.1.345 installed. The board supports a range, not the latest version.
+
+| Bound | Version | Meaning |
+| --- | --- | --- |
+| Oldest | 2.1.220 | The oldest version the board has been checked on (16-11-2026): discovery, status, titles and replies. Cost and question answering need later versions (table above). |
+| Questions from | 2.1.327 | The first version whose registry says a session is waiting on a question. Checked end to end on 11-12-2026: two questions, a multi-select and the review, answered through the board. |
+| Newest checked | 2.1.345 | The newest version the board has been checked on. |
+
+These live in `SUPPORTED` in `server.ts`, and `/api/sessions` gives each live session its `version` and, outside the range, `support: "older"` or `"newer"`.
+
+- **The range is kept, not chased.** A change for a new version must keep every earlier version in the range working. Screens captured from each version stay in `test/screens/` with the version they came from, and a test fails unless both the questions-from version and the newest-checked version have screens.
+- **A newer version is read, not refused.** Claude Code updates without asking, so a version past the newest checked is read as the newest layout the board knows. Its card shows its version with a warning, and a question the board cannot read says to answer it in the terminal rather than showing an empty card.
+- **Raising the newest checked version** needs screens captured from that version (a throwaway session asking a question with two questions, one of them multi-select), added to the tests, and the parts above checked through the board. Then `SUPPORTED.tested` moves and the changelog records it.
+- **Raising the oldest or questions-from version** is a decision, recorded in the changelog with the reason, and its screens may then be deleted. It is never a side effect of supporting a newer version.
