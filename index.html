@@ -75,6 +75,8 @@
   .composer .row { display:flex; gap:8px; align-items:center; justify-content:flex-end }
   .composer .err { color:var(--ask); font-size:12px; margin-right:auto }
   .composer .hint { color:var(--muted); font-size:11px }
+  .composer .wait { color:var(--muted); font-size:12px }
+  .composer .wait:empty { display:none }
   .composer button { border:1px solid var(--c); background:var(--c); color:#fff; border-radius:5px; padding:3px 12px; font:600 12px system-ui, sans-serif; cursor:pointer }
   .composer button:disabled { opacity:.5; cursor:default }
   .asking { margin:8px 0 4px; padding:8px 10px; border-radius:6px; background:var(--col); font-size:13px }
@@ -401,6 +403,7 @@ function metaHtml(s, inView) {
       ${s.pid ? `<span>pid ${s.pid}</span>` : ""}
       ${versionHtml(s)}
       ${s.live && s.status === "shell" ? `<span>background task running</span>` : ""}
+      ${s.live && s.backgroundAgents ? `<span>${s.backgroundAgents} background agent${s.backgroundAgents > 1 ? "s" : ""} running</span>` : ""}
       ${s.live && s.status && !["idle", "busy", "shell"].includes(s.status) ? `<span>${s.waitingFor ? `${esc(s.status)}: ${esc(s.waitingFor)}` : `status ${esc(s.status)}`}</span>` : ""}
       ${s.costUsd != null ? `<span>US$${s.costUsd.toFixed(2)}</span>` : ""}
       <button data-copy="${esc(`claude --resume ${s.sessionId}`)}" title="Copy resume command">copy resume</button>
@@ -449,6 +452,7 @@ function cardFor(s) {
       <div class="note" hidden></div>
       <div class="composer" hidden>
         <textarea placeholder="Reply to this session" aria-label="Reply"></textarea>
+        <div class="wait"></div>
         <div class="row"><span class="err"></span><span class="hint">Cmd+Enter</span><button class="send">Send</button></div>
       </div>`;
     entry = { el, head: el.querySelector(".head"), body: el.querySelector(".body"), ask: el.querySelector(".asking"),
@@ -472,9 +476,22 @@ function cardFor(s) {
   // visibility. Hiding them here, even for a moment, lets the view's body grow and lose its scroll.
   if (view.id !== s.sessionId) {
     entry.ask.hidden = !entry.askFor;
-    entry.composer.hidden = !(canReply(s) && openComposers.has(s.sessionId));
+    syncComposer(entry, s, openComposers.has(s.sessionId));
   }
   return entry.el;
+}
+// Shows the reply box when the session can take a reply, and keeps it, with Send disabled, while it
+// holds a draft the session cannot take yet: a session woken by a background agent goes busy without
+// you, and the draft stays in view instead of vanishing. `open`: the card's box is open, or the view.
+function syncComposer(entry, s, open) {
+  const box = entry.composer.querySelector("textarea"), btn = entry.composer.querySelector(".send");
+  const can = canReply(s), draft = !!box.value.trim(), n = s.live ? s.backgroundAgents || 0 : 0;
+  entry.composer.hidden = !(open && (can || (draft && s.live)));
+  if (!btn.dataset.sending) btn.disabled = !can;
+  entry.composer.querySelector(".wait").textContent = !can && draft
+    ? "The session is working again. Your reply is kept; send it when it stops."
+    : can && n ? `${n} background agent${n > 1 ? "s are" : " is"} still running. When one finishes, the session carries on by itself.`
+    : can && s.status === "shell" ? "A background task is still running. When it finishes, the session may carry on by itself." : "";
 }
 
 function render() {
@@ -568,7 +585,8 @@ async function sendReply(id) {
   if (!entry) return;
   const box = entry.composer.querySelector("textarea"), btn = entry.composer.querySelector(".send"), err = entry.composer.querySelector(".err");
   if (!box.value.trim() || btn.disabled) return;
-  btn.disabled = true; err.textContent = "sending…";
+  if (!canReply(findSession(id))) return;
+  btn.disabled = true; btn.dataset.sending = "1"; err.textContent = "sending…";
   try {
     const r = await fetch(`/api/sessions/${encodeURIComponent(id)}/prompt`, {
       method:"POST", headers:{ "content-type":"application/json" }, body:JSON.stringify({ text: box.value }) });
@@ -580,7 +598,7 @@ async function sendReply(id) {
     }
     else err.textContent = j.error || `failed (${r.status})`;
   } catch { err.textContent = "server not reachable"; }
-  finally { btn.disabled = false; }
+  finally { delete btn.dataset.sending; btn.disabled = !canReply(findSession(id)); }
 }
 // The session a control belongs to: its card's, or the open view's (which borrows the card's composer and form).
 const sessionOf = el => el.closest?.(".card")?.dataset.id ?? (viewEl.contains(el) ? view.id : null);
@@ -621,7 +639,8 @@ document.addEventListener("click", e => {
     const entry = cards.get(card.dataset.id);
     const open = entry.composer.hidden;
     open ? openComposers.add(card.dataset.id) : openComposers.delete(card.dataset.id);
-    entry.composer.hidden = !open;
+    const s = findSession(card.dataset.id);
+    if (s) syncComposer(entry, s, open); else entry.composer.hidden = !open;
     if (open) entry.composer.querySelector("textarea").focus();
     return;
   }
@@ -799,9 +818,9 @@ function renderView() {
   if (head !== view.head && !holdsSelection(vHead)) { vHead.innerHTML = head; view.head = head; }
   if (body !== view.body && !holdsSelection(vBody)) { const top = vBody.scrollTop; vBody.innerHTML = body; vBody.scrollTop = top; view.body = body; }
   // cardFor ties the composer to the card's reply toggle; in the view it follows canReply alone.
-  entry.composer.hidden = !canReply(s);
+  syncComposer(entry, s, true);
   entry.ask.hidden = !entry.askFor;
-  vNote.textContent = canReply(s) || entry.askFor ? "" : whyNoReply(s);
+  vNote.textContent = !entry.composer.hidden || entry.askFor ? "" : whyNoReply(s);
   fillAges(viewEl);
 }
 viewEl.addEventListener("close", () => {
@@ -816,7 +835,7 @@ viewEl.addEventListener("close", () => {
     entry.el.append(entry.composer);
     if (box.value.trim()) openComposers.add(id); else if (!wasOpen) openComposers.delete(id);
     const s = findSession(id);
-    entry.composer.hidden = !(s && canReply(s) && openComposers.has(id));
+    if (s) syncComposer(entry, s, openComposers.has(id)); else entry.composer.hidden = true;
     entry.ask.hidden = !entry.askFor;
     entry.el.querySelector("[data-open]")?.focus({ preventScroll:true });
   } else { entry.ask.remove(); entry.composer.remove(); }

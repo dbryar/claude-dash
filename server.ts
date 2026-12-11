@@ -8,7 +8,7 @@
 // POST /api/sessions/<id>/close stops a session and closes its window (design/concepts/session-closing.md).
 // POST /api/sessions/new starts claude in a new Terminal tab (design/concepts/session-starting.md).
 
-import { readdirSync, readFileSync, statSync, existsSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, existsSync, openSync, readSync, closeSync } from "node:fs";
 import { join, basename } from "node:path";
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
@@ -52,6 +52,9 @@ type Digest = {
   costUsd?: number;
   tickets: string[];
   firstPrompt?: string;
+  // Background agents with no finish notice: agent id and launch time (ms). Read by collect(), which
+  // counts those still running; never sent as is.
+  bgLaunches?: { id: string; at: number }[];
 };
 
 const cache = new Map<string, { key: string; digest: Digest }>();
@@ -80,6 +83,10 @@ function digest(path: string): Digest {
   const tickets = new Set<string>();
   let lastToolUse: { id: string; name: string } | undefined;
   let customTitle: string | undefined, aiTitle: string | undefined;
+  // Background agents: launched by an Agent call whose result is "async_launched", finished by a
+  // task-notification naming the same tool use or, in many, only the agent's id as its task id.
+  // See design/concepts/transcript-digest.md.
+  const bg = new Map<string, { id: string; at: number }>(), agentUse = new Map<string, string>();
 
   for (const line of readFileSync(path, "utf8").split("\n")) {
     if (!line) continue;
@@ -100,7 +107,17 @@ function digest(path: string): Digest {
         const c = o.message?.content;
         if (Array.isArray(c) && lastToolUse && c.some((x: any) => x?.type === "tool_result" && x.tool_use_id === lastToolUse!.id))
           lastToolUse = undefined;
+        if (o.toolUseResult?.status === "async_launched" && Array.isArray(c))
+          for (const x of c) if (x?.type === "tool_result" && x.tool_use_id) {
+            const id = String(o.toolUseResult.agentId ?? "");
+            bg.set(x.tool_use_id, { id, at: Date.parse(o.timestamp) || 0 });
+            if (id) agentUse.set(id, x.tool_use_id);
+          }
         const t = textOf(c);
+        for (const [n] of t.matchAll(/<task-notification>[\s\S]*?<\/task-notification>/g)) {
+          const use = n.match(/<tool-use-id>([^<]+)</)?.[1] ?? agentUse.get(n.match(/<task-id>([^<]+)</)?.[1] ?? "");
+          if (use) bg.delete(use);
+        }
         if (!o.isMeta && !isNoise(t)) {
           if (!d.firstPrompt) d.firstPrompt = t.slice(0, 300);
           for (const m of t.match(TICKET_RE) ?? []) if (isTicket(m)) { tickets.delete(m); tickets.add(m); }
@@ -123,9 +140,37 @@ function digest(path: string): Digest {
   if (customTitle ?? aiTitle) d.title = customTitle ?? aiTitle;
   if (d.title) for (const m of d.title.match(TICKET_RE) ?? []) if (isTicket(m)) { tickets.delete(m); tickets.add(m); }
   d.pendingTool = lastToolUse?.name;
+  if (bg.size) d.bgLaunches = [...bg.values()];
   d.tickets = [...tickets].reverse().slice(0, 4); // most recently mentioned first
   cache.set(path, { key, digest: d });
   return d;
+}
+
+// Whether a background agent is still at work, from its own transcript
+// (<session>/subagents/agent-<id>.jsonl): finished once its last message is an assistant message
+// that ended its turn. One not written to for 2 hours is taken as gone. With no transcript, the
+// launch alone counts. See design/concepts/transcript-digest.md.
+const AGENT_QUIET_MS = 2 * 3_600_000;
+const agentCache = new Map<string, { key: string; running: boolean }>();
+function agentRunning(transcript: string, agentId: string): boolean {
+  const p = join(transcript.slice(0, -6), "subagents", `agent-${agentId}.jsonl`);
+  let st;
+  try { st = statSync(p); } catch { return true; }
+  if (Date.now() - st.mtimeMs > AGENT_QUIET_MS) return false;
+  const key = `${st.size}:${st.mtimeMs}`, hit = agentCache.get(p);
+  if (hit?.key === key) return hit.running;
+  const n = Math.min(st.size, 256 * 1024), buf = Buffer.alloc(n), fd = openSync(p, "r");
+  try { readSync(fd, buf, 0, n, st.size - n); } finally { closeSync(fd); }
+  let running = true;
+  for (const line of buf.toString("utf8").split("\n").reverse()) {
+    let o: any;
+    try { o = JSON.parse(line); } catch { continue; }
+    if (o.type !== "assistant" && o.type !== "user") continue;
+    running = !(o.type === "assistant" && o.message?.stop_reason === "end_turn");
+    break;
+  }
+  agentCache.set(p, { key, running });
+  return running;
 }
 
 function findTranscript(sessionId: string): string | undefined {
@@ -291,6 +336,9 @@ function collect() {
       mark: marks.get(s.sessionId),
       ...(typeof s.version === "string" && { version: s.version, support: support(s.version) }),
       ...d,
+      // Agents launched before this process started died with the earlier process.
+      backgroundAgents: (d.bgLaunches ?? []).filter((a) => a.at >= (s.startedAt ?? 0) && agentRunning(tp!, a.id)).length,
+      bgLaunches: undefined,
     });
   }
 
@@ -312,7 +360,7 @@ function collect() {
       const cwd = transcriptCwd(p);
       closed.push({
         live: false, sessionId: id, cwd, repo: cwd ? basename(cwd) : dir,
-        attention: "closed", lastAt: d.lastAt ?? new Date(st.mtimeMs).toISOString(), ...d,
+        attention: "closed", lastAt: d.lastAt ?? new Date(st.mtimeMs).toISOString(), ...d, bgLaunches: undefined,
       });
     }
   }
@@ -881,4 +929,4 @@ if (import.meta.main) Bun.serve({
 });
 if (import.meta.main) console.log(`session board on http://127.0.0.1:${PORT}`);
 
-export { parseMenu };
+export { parseMenu, digest, agentRunning };
