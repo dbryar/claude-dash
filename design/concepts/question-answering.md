@@ -70,6 +70,7 @@ Measured again on Claude Code 2.1.345 on 11-12-2026, with two throwaway sessions
 - **Show the preview the terminal shows.** Only the highlighted option's preview is on screen, and reading another would mean picking it, so the menu carries the one preview there is, on the option it belongs to.
 - **The review lists every answered question,** gutter or not, with wrapped question and answer lines joined, so the review on the card is the summary the terminal shows. From 2.1.339 the review names each question by its header, so the header stands as the question.
 - **Read both layouts.** The layout is chosen from the line below the menu's rule: a `☐`/`☒` tab bar is the old layout, `Ask` the new one. The new layout's indent is removed first, so options, descriptions, ticks and the Next row are read by the same rules in both.
+- **The menu is the last thing drawn, except a session's name.** A named session (`/rename`) has its name drawn in a rule under the menu (`──── Garden planner ─`). That rule is skipped; anything else under the footer means the screen is not a menu.
 
 ## Acceptance criteria
 

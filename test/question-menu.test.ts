@@ -109,3 +109,11 @@ test("2.1.339 layout: the review lists each tab's answer", () => {
     unanswered: false, onSubmit: true,
   });
 });
+
+test("a named session's name rule under the menu does not hide the menu", () => {
+  const m = parseMenu(screen("named-session"));
+  if (m?.kind !== "question") throw new Error("no menu");
+  expect(m.tabs.map((t) => t.title)).toEqual(["Colour", "Size", "Lid"]);
+  expect(m.options.map((o) => o.label)).toEqual(["Blue (Recommended)", "Red", "Grey"]);
+  expect(m).toMatchObject({ cursor: 1, freeText: true, multi: false });
+});

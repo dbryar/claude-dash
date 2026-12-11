@@ -609,7 +609,9 @@ function parseMenu(screen: string): Menu | undefined {
   }
 
   const footer = body.findIndex((l) => /^(Enter to select|↑\/↓ to navigate)/.test(l));
-  if (footer < 0 || body.slice(footer + 1).some((l) => l.trim())) return; // the menu must be the last thing drawn
+  // The menu must be the last thing drawn, apart from the rule that carries a named session's name
+  // ("──── Apex-Brood ant colony ─").
+  if (footer < 0 || body.slice(footer + 1).some((l) => l.trim() && !/^─{3,}( .+ ─+)?$/.test(l))) return;
   const first = body.findIndex((l) => OPTION_LINE.test(l));
   if (first < 0 || first > footer) return;
   const question = squash(body.slice(0, first).map(unGutter).join(" "));
