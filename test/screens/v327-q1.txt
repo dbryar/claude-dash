@@ -1,0 +1,14 @@
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☐ Colour  ☐ Extras  ✔ Submit  →
+
+Which colour would you like?
+
+❯ 1. Red
+     Red colour
+  2. Blue
+     Blue colour
+  3. Type something.
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel

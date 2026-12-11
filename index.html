@@ -64,6 +64,8 @@
   .tip .age { opacity:.7 }
   .title.hint:hover .tip, .title.hint:focus .tip { display:block }
   .prompt { color:var(--muted); font-size:13px; margin:4px 0; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere }
+  .unread { margin-top:8px; padding:6px 8px; border-left:3px solid var(--c, var(--muted)); background:var(--line); font-size:13px }
+  .meta .ver.off { color:inherit; font-weight:600 }
   .meta { display:flex; gap:4px 12px; color:var(--muted); font-size:12px; margin-top:8px; flex-wrap:wrap; align-items:center }
   .meta button { font:12px ui-monospace, monospace; border:1px solid var(--line); background:transparent; color:var(--ink); border-radius:5px; padding:2px 8px; cursor:pointer }
   .more { border:0; background:none; padding:0; margin-top:6px; color:var(--work); font:12px system-ui, sans-serif; cursor:pointer }
@@ -377,13 +379,27 @@ function headHtml(s) {
 function bodyHtml(s) {
   return `${s.lastPrompt ? `<div class="prompt">You last asked: ${esc(s.lastPrompt)}</div>` : ""}
     ${s.lastAssistant ? `<details${openReplies.has(s.sessionId) ? " open" : ""}><summary>Last reply</summary>${replyHtml(s.lastAssistant)}${isLong(s.lastAssistant) ? `<button class="more" data-open>show full reply</button>` : ""}</details>` : ""}
+    ${s.live && s.menuUnread ? `<div class="unread">${esc(unreadNote(s))}</div>` : ""}
     ${metaHtml(s, false)}`;
+}
+// A session waiting on a question the board could not read from its terminal.
+function unreadNote(s) {
+  const why = s.support === "newer" ? ` This session runs Claude Code ${s.version}, newer than the board has been checked on.`
+    : s.support === "older" ? ` This session runs Claude Code ${s.version}, older than the board supports.` : "";
+  return `It is asking you a question the board could not read. Answer it in its terminal.${why}`;
+}
+function versionHtml(s) {
+  if (!s.live || !s.version) return "";
+  const tip = s.support === "newer" ? "Newer than the Claude Code versions the board has been checked on; some parts may not work"
+    : s.support === "older" ? "Older than the Claude Code versions the board supports; some parts may not work" : "Claude Code version";
+  return `<span class="ver${s.support ? " off" : ""}" title="${esc(tip)}">v${esc(s.version)}${s.support ? " ⚠" : ""}</span>`;
 }
 function metaHtml(s, inView) {
   return `<div class="meta">
       <span>last activity ${agoTag(s.lastAt)}</span>
       ${s.startedAt ? `<span>started ${when(s.startedAt)}</span>` : ""}
       ${s.pid ? `<span>pid ${s.pid}</span>` : ""}
+      ${versionHtml(s)}
       ${s.live && s.status === "shell" ? `<span>background task running</span>` : ""}
       ${s.live && s.status && !["idle", "busy", "shell"].includes(s.status) ? `<span>${s.waitingFor ? `${esc(s.status)}: ${esc(s.waitingFor)}` : `status ${esc(s.status)}`}</span>` : ""}
       ${s.costUsd != null ? `<span>US$${s.costUsd.toFixed(2)}</span>` : ""}
@@ -750,6 +766,7 @@ viewEl.addEventListener("input", e => { if (e.target.tagName === "TEXTAREA" && e
 function whyNoReply(s) {
   if (!s.live) return "Closed. Resume it to reply.";
   if (s.attention === "working") return "Working. You can reply when it finishes.";
+  if (s.menuUnread) return unreadNote(s);
   if (s.status && s.status !== "idle" && s.status !== "busy") return s.waitingFor ? `${s.status}: ${s.waitingFor}` : `Status ${s.status}. It cannot be replied to now.`;
   return "This session cannot be replied to now.";
 }

@@ -1,0 +1,11 @@
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Colour
+
+  Which colour do you prefer for the test?
+    1. Red
+       A warm colour
+    2. Blue
+       A cool colour
+  ❯ 3. Type something else
+
+  ↑/↓ to navigate · enter to submit · ctrl+g to edit in VS Code · esc to cancel

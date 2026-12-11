@@ -1,0 +1,12 @@
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Colour  ☒ Extras  ✔ Submit  →
+
+Review your answers
+  
+ ● Which colour would you like?
+   → Blue
+ ● Which extras would you like?
+   → Lid, Strap
+     
+❯ 1. Submit answers
+  2. Cancel

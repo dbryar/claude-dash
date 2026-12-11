@@ -255,6 +255,24 @@ function asksYou(text?: string) {
   return QUESTION_RE.test(p) || REQUEST_RE.test(p);
 }
 
+// Claude Code versions the board is checked against (design/README.md, "Supported Claude Code
+// versions"). `min` is the oldest version the board is verified on and `tested` the newest; questions
+// are answered from `questions`, the first version whose registry says a session is waiting on one.
+// A newer version than `tested` is not refused: the board reads it as the newest layout it knows, and
+// says so on the card, because Claude Code updates itself and refusing would leave sessions blind.
+export const SUPPORTED = { min: "2.1.220", questions: "2.1.327", tested: "2.1.345" } as const;
+export function cmpVersion(a: string, b: string) {
+  const x = a.split(".").map(Number), y = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
+  return 0;
+}
+// "older" or "newer" when outside the supported range, undefined inside it or when unknown.
+export function support(version: unknown): "older" | "newer" | undefined {
+  if (typeof version !== "string" || !/^\d+(\.\d+)*$/.test(version)) return;
+  if (cmpVersion(version, SUPPORTED.min) < 0) return "older";
+  if (cmpVersion(version, SUPPORTED.tested) > 0) return "newer";
+}
+
 function collect() {
   const live: any[] = [];
   const liveIds = new Set<string>();
@@ -271,6 +289,7 @@ function collect() {
       // Owned by prompt delivery, not inferred from the label. See design/concepts/prompt-delivery.md.
       canReply: AT_PROMPT.has(s.status),
       mark: marks.get(s.sessionId),
+      ...(typeof s.version === "string" && { version: s.version, support: support(s.version) }),
       ...d,
     });
   }
@@ -553,17 +572,52 @@ function splitPreview(lines: string[]): { left: string[]; preview?: string } {
   return { left, preview: box.join("\n").replace(/\s+$/, "") || undefined };
 }
 
+// The two layouts' tab rows. Up to 2.1.337: "← ☐ Colour  ☒ Size  ✔ Submit →", or "☐ Colour" for one
+// question. From 2.1.339: "Ask · Colour" for one question, "Ask  Colour ✔   Size   Submit" for several,
+// with every line of the menu indented by two spaces.
+const OLD_TABS = /^(←\s+)?\s*[☐☒] /, NEW_TABS = /^ {2}Ask(?: · \S| {2,}\S)/;
+
+function readTabs(row: string, layout: "old" | "new"): Tab[] {
+  if (layout === "old")
+    return [...row.matchAll(/([☐☒])\s+(.+?)(?=\s{2,}|\s*[☐☒✔→]|$)/g)].map((m) => ({ title: m[2].trim(), done: m[1] === "☒" }));
+  const one = row.match(/^ {2}Ask · (.+)$/);
+  const titles = one ? [one[1]] : row.trim().split(/\s{2,}/).slice(1).filter((t) => t !== "Submit");
+  return titles.map((t) => ({ title: t.replace(/\s*✔$/, "").trim(), done: /✔$/.test(t) }));
+}
+
+// The review screen from 2.1.339: one "Header:  answer" line per question, wrapped answers indented.
+function parseReviewByHeader(body: string[]): { question: string; answer: string }[] {
+  const answers: { question: string; answer: string }[] = [];
+  for (const l of body) {
+    if (OPTION_LINE.test(l)) break; // "1. Submit answers"
+    const m = l.match(/^(\S[^:]*):\s+(\S.*)$/);
+    if (m) answers.push({ question: m[1], answer: m[2] });
+    else if (answers.length && /^\s{2,}\S/.test(l)) answers[answers.length - 1].answer += " " + l.trim();
+  }
+  return answers.map((x) => ({ question: squash(x.question), answer: squash(x.answer) }));
+}
+
 // Parses the question menu drawn at the bottom of a tab's text, or returns undefined.
 function parseMenu(screen: string): Menu | undefined {
   const lines = screen.replace(/\s+$/, "").split("\n").map((l) => l.replace(/\s+$/, ""));
-  let top = -1;
-  for (let i = lines.length - 2; i >= Math.max(0, lines.length - 150); i--)
-    if (/^─{20,}$/.test(lines[i]) && /^(←\s+)?\s*[☐☒] /.test(lines[i + 1])) { top = i; break; }
+  let top = -1, layout: "old" | "new" = "old";
+  for (let i = lines.length - 2; i >= Math.max(0, lines.length - 150); i--) {
+    if (!/^─{20,}$/.test(lines[i])) continue;
+    if (OLD_TABS.test(lines[i + 1])) { top = i; break; }
+    if (NEW_TABS.test(lines[i + 1])) { top = i; layout = "new"; break; }
+  }
   if (top < 0) return;
-  const tabs = [...lines[top + 1].matchAll(/([☐☒])\s+(.+?)(?=\s{2,}|\s*[☐☒✔→]|$)/g)]
-    .map((m) => ({ title: m[2].trim(), done: m[1] === "☒" }));
-  const body = lines.slice(top + 2);
+  const tabs = readTabs(lines[top + 1], layout);
+  // The new layout indents the whole menu by two spaces; without them its rows read as the old ones.
+  const body = lines.slice(top + 2).map((l) => (layout === "new" ? l.replace(/^ {2}/, "") : l));
 
+  if (layout === "new" && body.some((l) => /^(❯| ) 1\. Submit answers$/.test(l))) {
+    return {
+      kind: "review", tabs, answers: parseReviewByHeader(body),
+      unanswered: body.some((l) => /unanswered/i.test(l)) || tabs.some((t) => !t.done),
+      onSubmit: body.some((l) => /^❯ 1\. Submit answers$/.test(l)),
+    };
+  }
   if (body.some((l) => /^Review your answers$/.test(l.trim()))) {
     if (!body.some((l) => l.startsWith("❯ "))) return;
     return {
@@ -573,8 +627,10 @@ function parseMenu(screen: string): Menu | undefined {
     };
   }
 
-  const footer = body.findIndex((l) => /^Enter to select/.test(l));
-  if (footer < 0 || body.slice(footer + 1).some((l) => l.trim())) return; // the menu must be the last thing drawn
+  const footer = body.findIndex((l) => /^(Enter to select|↑\/↓ to navigate)/.test(l));
+  // The menu must be the last thing drawn, apart from the rule that carries a named session's name
+  // ("──── Apex-Brood ant colony ─").
+  if (footer < 0 || body.slice(footer + 1).some((l) => l.trim() && !/^─{3,}( .+ ─+)?$/.test(l))) return;
   const first = body.findIndex((l) => OPTION_LINE.test(l));
   if (first < 0 || first > footer) return;
   const question = squash(body.slice(0, first).map(unGutter).join(" "));
@@ -601,7 +657,7 @@ function parseMenu(screen: string): Menu | undefined {
   let typed: string | undefined;
   if (typeRow) {
     const t = squash(`${typeRow.label} ${typeRow.description ?? ""}`);
-    if (!/^Type something\.?$/.test(t)) typed = t;
+    if (!/^Type something( else)?\.?$/.test(t)) typed = t;
   }
   const cursor = submitRow ? rows.length + 2 : typeRow?.on ? rows.length + 1 : (rows.find((r) => r.on)?.k ?? 0);
   const options: MenuOption[] = rows.map(({ k, on, ...o }) => (preview !== undefined && on ? { ...o, preview } : o));
@@ -813,6 +869,9 @@ if (import.meta.main) Bun.serve({
         const raw = entries.find((e) => e.sessionId === s.sessionId);
         const menu = raw && await menuFor(raw);
         if (menu) s.menu = menu;
+        // Waiting on a question the board could not read: the card says to answer it in the terminal
+        // rather than showing nothing (question-answering criterion 1c).
+        else if (raw?.status === "waiting" && raw.waitingFor === "input needed") s.menuUnread = true;
       }));
       return Response.json(data);
     }

@@ -1,0 +1,15 @@
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Colour  ☐ Extras  ✔ Submit  →
+
+Which extras would you like?
+
+❯ 1. [ ] Lid
+         Add a lid
+  2. [ ] Strap
+         Add a strap
+  3. [ ] Type something
+     Submit
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel

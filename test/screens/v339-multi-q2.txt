@@ -1,0 +1,14 @@
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Size ✔   Extras ✔   Submit
+
+  Pick any extras
+  ❯ 1. [✔] Lid
+           Keeps it closed
+    2. [ ] Strap
+           For carrying
+    3. [ ] Label
+           Shows the name
+    4. [ ] Type something else
+       Next
+
+  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel
