@@ -65,3 +65,47 @@ test("review: questions drawn with a gutter and wrapped answers are all listed",
     onSubmit: true,
   });
 });
+
+// From Claude Code 2.1.339 the menu is drawn without ☐/☒ tabs, indented by two spaces, with a new
+// footer and review screen. Read from Terminal on 2.1.345.
+test("2.1.339 layout: a single question is read, the free-text row left out", () => {
+  expect(parseMenu(screen("v339-single"))).toEqual({
+    kind: "question", tabs: [{ title: "Colour", done: false }], question: "Which colour do you prefer for the test?",
+    multi: false, cursor: 1, freeText: true,
+    options: [{ label: "Red", description: "A warm colour" }, { label: "Blue", description: "A cool colour" }],
+  });
+});
+
+test("2.1.339 layout: the highlight on the free-text row, with nothing typed", () => {
+  const m = parseMenu(screen("v339-type-row"));
+  if (m?.kind !== "question") throw new Error("no menu");
+  expect(m.cursor).toBe(3);
+  expect(m.typed).toBeUndefined();
+  expect(m.options.map((o) => o.label)).toEqual(["Red", "Blue"]);
+});
+
+test("2.1.339 layout: several questions list their tabs", () => {
+  const m = parseMenu(screen("v339-multi-q1"));
+  expect(m).toMatchObject({ kind: "question", question: "Pick a size", multi: false, cursor: 1,
+    tabs: [{ title: "Size", done: false }, { title: "Extras", done: false }] });
+});
+
+test("2.1.339 layout: multiple choice reads ticks; a tab with a tick counts as answered", () => {
+  expect(parseMenu(screen("v339-multi-q2"))).toEqual({
+    kind: "question", tabs: [{ title: "Size", done: true }, { title: "Extras", done: true }],
+    question: "Pick any extras", multi: true, cursor: 1, freeText: true,
+    options: [
+      { label: "Lid", description: "Keeps it closed", ticked: true },
+      { label: "Strap", description: "For carrying", ticked: false },
+      { label: "Label", description: "Shows the name", ticked: false },
+    ],
+  });
+});
+
+test("2.1.339 layout: the review lists each tab's answer", () => {
+  expect(parseMenu(screen("v339-review"))).toEqual({
+    kind: "review", tabs: [{ title: "Size", done: true }, { title: "Extras", done: true }],
+    answers: [{ question: "Size", answer: "Small" }, { question: "Extras", answer: "Lid, Label" }],
+    unanswered: false, onSubmit: true,
+  });
+});

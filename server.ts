@@ -553,17 +553,52 @@ function splitPreview(lines: string[]): { left: string[]; preview?: string } {
   return { left, preview: box.join("\n").replace(/\s+$/, "") || undefined };
 }
 
+// The two layouts' tab rows. Up to 2.1.337: "← ☐ Colour  ☒ Size  ✔ Submit →", or "☐ Colour" for one
+// question. From 2.1.339: "Ask · Colour" for one question, "Ask  Colour ✔   Size   Submit" for several,
+// with every line of the menu indented by two spaces.
+const OLD_TABS = /^(←\s+)?\s*[☐☒] /, NEW_TABS = /^ {2}Ask(?: · \S| {2,}\S)/;
+
+function readTabs(row: string, layout: "old" | "new"): Tab[] {
+  if (layout === "old")
+    return [...row.matchAll(/([☐☒])\s+(.+?)(?=\s{2,}|\s*[☐☒✔→]|$)/g)].map((m) => ({ title: m[2].trim(), done: m[1] === "☒" }));
+  const one = row.match(/^ {2}Ask · (.+)$/);
+  const titles = one ? [one[1]] : row.trim().split(/\s{2,}/).slice(1).filter((t) => t !== "Submit");
+  return titles.map((t) => ({ title: t.replace(/\s*✔$/, "").trim(), done: /✔$/.test(t) }));
+}
+
+// The review screen from 2.1.339: one "Header:  answer" line per question, wrapped answers indented.
+function parseReviewByHeader(body: string[]): { question: string; answer: string }[] {
+  const answers: { question: string; answer: string }[] = [];
+  for (const l of body) {
+    if (OPTION_LINE.test(l)) break; // "1. Submit answers"
+    const m = l.match(/^(\S[^:]*):\s+(\S.*)$/);
+    if (m) answers.push({ question: m[1], answer: m[2] });
+    else if (answers.length && /^\s{2,}\S/.test(l)) answers[answers.length - 1].answer += " " + l.trim();
+  }
+  return answers.map((x) => ({ question: squash(x.question), answer: squash(x.answer) }));
+}
+
 // Parses the question menu drawn at the bottom of a tab's text, or returns undefined.
 function parseMenu(screen: string): Menu | undefined {
   const lines = screen.replace(/\s+$/, "").split("\n").map((l) => l.replace(/\s+$/, ""));
-  let top = -1;
-  for (let i = lines.length - 2; i >= Math.max(0, lines.length - 150); i--)
-    if (/^─{20,}$/.test(lines[i]) && /^(←\s+)?\s*[☐☒] /.test(lines[i + 1])) { top = i; break; }
+  let top = -1, layout: "old" | "new" = "old";
+  for (let i = lines.length - 2; i >= Math.max(0, lines.length - 150); i--) {
+    if (!/^─{20,}$/.test(lines[i])) continue;
+    if (OLD_TABS.test(lines[i + 1])) { top = i; break; }
+    if (NEW_TABS.test(lines[i + 1])) { top = i; layout = "new"; break; }
+  }
   if (top < 0) return;
-  const tabs = [...lines[top + 1].matchAll(/([☐☒])\s+(.+?)(?=\s{2,}|\s*[☐☒✔→]|$)/g)]
-    .map((m) => ({ title: m[2].trim(), done: m[1] === "☒" }));
-  const body = lines.slice(top + 2);
+  const tabs = readTabs(lines[top + 1], layout);
+  // The new layout indents the whole menu by two spaces; without them its rows read as the old ones.
+  const body = lines.slice(top + 2).map((l) => (layout === "new" ? l.replace(/^ {2}/, "") : l));
 
+  if (layout === "new" && body.some((l) => /^(❯| ) 1\. Submit answers$/.test(l))) {
+    return {
+      kind: "review", tabs, answers: parseReviewByHeader(body),
+      unanswered: body.some((l) => /unanswered/i.test(l)) || tabs.some((t) => !t.done),
+      onSubmit: body.some((l) => /^❯ 1\. Submit answers$/.test(l)),
+    };
+  }
   if (body.some((l) => /^Review your answers$/.test(l.trim()))) {
     if (!body.some((l) => l.startsWith("❯ "))) return;
     return {
@@ -573,7 +608,7 @@ function parseMenu(screen: string): Menu | undefined {
     };
   }
 
-  const footer = body.findIndex((l) => /^Enter to select/.test(l));
+  const footer = body.findIndex((l) => /^(Enter to select|↑\/↓ to navigate)/.test(l));
   if (footer < 0 || body.slice(footer + 1).some((l) => l.trim())) return; // the menu must be the last thing drawn
   const first = body.findIndex((l) => OPTION_LINE.test(l));
   if (first < 0 || first > footer) return;
@@ -601,7 +636,7 @@ function parseMenu(screen: string): Menu | undefined {
   let typed: string | undefined;
   if (typeRow) {
     const t = squash(`${typeRow.label} ${typeRow.description ?? ""}`);
-    if (!/^Type something\.?$/.test(t)) typed = t;
+    if (!/^Type something( else)?\.?$/.test(t)) typed = t;
   }
   const cursor = submitRow ? rows.length + 2 : typeRow?.on ? rows.length + 1 : (rows.find((r) => r.on)?.k ?? 0);
   const options: MenuOption[] = rows.map(({ k, on, ...o }) => (preview !== undefined && on ? { ...o, preview } : o));
